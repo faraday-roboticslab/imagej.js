@@ -376,7 +376,7 @@ function renderMeas() {
 
 /* ================= Méthodes ================= */
 var DESC = {
-  channel: function (s, L, inf, img) { return img && img.raw ? L('image ' + img.bits + ' bits conservée en pleine dynamique (aucune réduction à 8 bits)', img.bits + '-bit image kept at full dynamic range (no 8-bit reduction)') : s.ch === 'gray' ? L('conversion en niveaux de gris', 'conversion to grayscale') : L('extraction du canal ' + { r: 'rouge', g: 'vert', b: 'bleu' }[s.ch], 'extraction of the ' + { r: 'red', g: 'green', b: 'blue' }[s.ch] + ' channel'); },
+  channel: function (s, L, inf, img) { return img && img.raw ? L('image ' + img.bits + ' bits natives, traitée en virgule flottante 32 bits sans réduction à 8 bits (échelle linéaire sur la plage observée ' + +img.minv.toPrecision(5) + ' à ' + +img.maxv.toPrecision(5) + ')', img.bits + '-bit native image processed in 32-bit floating point without 8-bit reduction (linear scale over the observed range ' + +img.minv.toPrecision(5) + ' to ' + +img.maxv.toPrecision(5) + ')') : s.ch === 'gray' ? L('conversion en niveaux de gris', 'conversion to grayscale') : L('extraction du canal ' + { r: 'rouge', g: 'vert', b: 'bleu' }[s.ch], 'extraction of the ' + { r: 'red', g: 'green', b: 'blue' }[s.ch] + ' channel'); },
   background: function (s, L) { return L('soustraction de l\'illumination de fond (flou gaussien, σ = ' + s.radius + ' px)', 'background illumination subtraction (Gaussian blur, σ = ' + s.radius + ' px)'); },
   blur: function (s, L) { return L('lissage gaussien (σ = ' + s.sigma + ' px)', 'Gaussian smoothing (σ = ' + s.sigma + ' px)'); },
   bc: function (s, L) { return L('ajustement de luminosité (' + s.b + ') et de contraste (×' + s.c + ')', 'brightness (' + s.b + ') and contrast (×' + s.c + ') adjustment'); },
@@ -584,9 +584,9 @@ function addImage(name, w, ht, rgba, opt) {
   var c = document.createElement('canvas'); c.width = w; c.height = ht; c.getContext('2d').putImageData(new ImageData(data, w, ht), 0, 0);
   var sat = 0, n = w * ht;
   if (opt.raw && opt.bits === 32) { sat = 0; }
-  else if (opt.raw) { for (i = 0; i < n; i++) if (opt.raw[i] >= opt.maxv) sat++; }
+  else if (opt.raw) { var sv = opt.satv || opt.maxv; for (i = 0; i < n; i++) if (opt.raw[i] >= sv) sat++; }
   else { for (i = 0; i < n; i++) if (data[i * 4] === 255 || data[i * 4 + 1] === 255 || data[i * 4 + 2] === 255) sat++; }
-  state.images.push({ name: name, w: w, h: ht, rgba: data, canvas: c, meas: [], clicks: [], raw: opt.raw || null, maxv: opt.maxv || 255, bits: opt.bits || 8, kint: opt.raw ? (opt.maxv - (opt.minv || 0)) / 255 : 1, minv: opt.minv || 0, stack: opt.stack || null, plane: opt.stack ? { z: 0, t: 0, c: 0, proj: 'none' } : null, jpeg: !!opt.jpeg, satFrac: sat / n });
+  state.images.push({ name: name, w: w, h: ht, rgba: data, canvas: c, meas: [], clicks: [], raw: opt.raw || null, maxv: opt.maxv || 255, satv: opt.satv || 0, bits: opt.bits || 8, kint: opt.raw ? (opt.maxv - (opt.minv || 0)) / 255 : 1, minv: opt.minv || 0, stack: opt.stack || null, plane: opt.stack ? { z: 0, t: 0, c: 0, proj: 'none' } : null, jpeg: !!opt.jpeg, satFrac: sat / n });
   X.missions.award('open'); selectImage(state.images.length - 1);
 }
 function selectImage(i) {
@@ -624,6 +624,11 @@ function makeDemo(seed0, nCells, nPairs) {
 function loadDemo() {
   var d = makeDemo(20260815, 58, 14); P.scale = { ppu: 2, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
   addImage('demo_noyaux.png', d.w, d.h, d.rgba); toast('Image de démo : 1 px = 0,5 µm');
+}
+function loadRealDemo() {
+  var bin = Uint8Array.from(atob(REAL16), function (c) { return c.charCodeAt(0); });
+  P.scale = { ppu: 1.55, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
+  return addFiles([new File([bin], 'reel_noyaux_DAPI_16bits.tif', { type: 'image/tiff' })]).then(function () { toast('Image réelle 16 bits (cœur de souris, DAPI, 20x). Intensités en unités d\'origine'); });
 }
 function loadSet() {
   P.scale = { ppu: 2, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
@@ -698,7 +703,9 @@ var CMP = {
     ['g', 'Puissance de calcul'],
     ['Python scientifique dans le navigateur', [N, N, N, N, N, N, Y]],
     ['Traitement par lot', [Y, M, Y, Y, M, Y, Y]],
-    ['Images 16 et 32 bits conservées', [Y, Y, Y, Y, Y, Y, Y]],
+    ['Images 16 bits natives (plage et unités d\'origine)', [Y, Y, Y, Y, Y, Y, Y]],
+    ['Images 32 bits en virgule flottante', [Y, Y, Y, Y, Y, Y, Y]],
+    ['Validé sur de vraies images de microscopie', [Y, M, Y, Y, Y, Y, Y]],
     ['g', 'Ce que LUMEN ne fait pas (encore)'],
     ['Formats Bio-Formats (CZI, LIF, ND2…)', [Y, M, Y, Y, M, M, M]],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
@@ -863,10 +870,10 @@ function shortcuts() {
   var t = h('table', {}); rows.forEach(function (r) { t.append(h('tr', {}, h('td', {}, h('span', { class: 'kbd' }, r[0])), h('td', { style: 'text-align:left' }, r[1]))); });
   X.modal({ title: 'Raccourcis clavier', body: t, actions: [{ label: 'Fermer', primary: true }] });
 }
-function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
+function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle.'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
 X.menus([
   { label: 'Fichier', items: function () { return [
-    { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
+    { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
     { label: 'Copier les particules (TSV)', fn: function () { copyParticles('\t', 'TSV'); } }, { label: 'Copier les particules (CSV)', fn: function () { copyParticles(',', 'CSV'); } },
     { label: 'Copier les résultats du lot', fn: function () { if (state.batch) X.copy(toTable(state.batch, '\t')); else toast('Lancez d\'abord le lot'); } }, { sep: 1 },
     { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🔄 Ouvrir CZI, LIF, ND2…', fn: function () { bioFormats(); } }, { sep: 1 },
@@ -900,5 +907,5 @@ X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); }
 /* ================= démarrage ================= */
 X.setTheme(X.store.get('theme', 'dark')); X.missions.render(); $('#tabbtn-mis').textContent = '🏆 ' + X.missions.count() + '/' + X.missions.total;
 setTool('pan'); setEngine('js'); renderSteps(); renderImages(); commit(); refresh();
-window.LUMEN = { state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
+window.LUMEN = { state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
 })();

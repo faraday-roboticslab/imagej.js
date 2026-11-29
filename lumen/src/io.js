@@ -64,7 +64,7 @@ IO.readTiff = function (buf, opt) {
   var info = { w: w, h: h, frames: frames, meta: meta, bits: 8 };
   if (kind === 'raw') {
     if (bitsSeen === 32) { info.bits = 32; info.minv = gmin; info.maxv = gmax > gmin ? gmax : gmin + 1; }
-    else { info.bits = gmax <= 255 ? 8 : gmax <= 4095 ? 12 : 16; info.minv = 0; info.maxv = info.bits === 8 ? 255 : info.bits === 12 ? 4095 : 65535; }
+    else { info.bits = gmax <= 255 ? 8 : gmax <= 4095 ? 12 : 16; info.satv = info.bits === 8 ? 255 : info.bits === 12 ? 4095 : 65535; info.minv = gmin; info.maxv = gmax > gmin ? gmax : gmin + 1; }
     info.dmin = gmin; info.dmax = gmax > gmin ? gmax : gmin + 1;
   }
   return info;
@@ -116,7 +116,7 @@ IO.readZarr = async function (url, opt) {
   }
   var isF = dt.kind === 'f' || bytes > 2, bits = isF ? 32 : gmax <= 255 ? 8 : gmax <= 4095 ? 12 : 16;
   var info = { w: W, h: H, frames: frames, bits: bits, dmin: gmin, dmax: gmax > gmin ? gmax : gmin + 1 };
-  if (isF) { info.minv = gmin; info.maxv = info.dmax; } else { info.minv = 0; info.maxv = bits === 8 ? 255 : bits === 12 ? 4095 : 65535; }
+  if (isF) { info.minv = gmin; info.maxv = info.dmax; } else { info.satv = bits === 8 ? 255 : bits === 12 ? 4095 : 65535; info.minv = gmin; info.maxv = info.dmax; }
   var meta = { nz: nz, nt: nt, nc: nc, order: 'XYZCT', pixel: null, zstep: null, source: 'zarr' };
   var sc = ds.coordinateTransformations && ds.coordinateTransformations.filter(function (q) { return q.type === 'scale'; })[0];
   if (sc && ms.axes) { var ux = ms.axes[xi] && ms.axes[xi].unit, sx = sc.scale[xi], sz = ax('z') >= 0 ? sc.scale[ax('z')] : 0; if (sx > 0) meta.pixel = { ppu: 1 / sx, unit: unitName(ux || 'µm') || 'µm' }; if (sz > 0) meta.zstep = sz; }

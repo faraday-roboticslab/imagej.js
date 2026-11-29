@@ -16,7 +16,7 @@ function frameRGBA(r, fr) { return fr.rgba ? fr.rgba : IO.rgbaFromRaw(fr.raw, r.
 function addFromTiff(name, r) {
   var f0 = r.frames[0], multi = r.frames.length > 1;
   if (r.meta.pixel && !P.scale) { P.scale = { ppu: r.meta.pixel.ppu, unit: r.meta.pixel.unit }; toast('Échelle lue dans le fichier : 1 px = ' + (1 / r.meta.pixel.ppu).toPrecision(4) + ' ' + r.meta.pixel.unit); }
-  addImage(name, r.w, r.h, frameRGBA(r, f0), { raw: f0.raw || null, maxv: r.maxv, minv: r.minv, bits: r.bits, stack: multi ? { frames: r.frames, meta: r.meta, r: r } : null });
+  addImage(name, r.w, r.h, frameRGBA(r, f0), { raw: f0.raw || null, maxv: r.maxv, minv: r.minv, satv: r.satv, bits: r.bits, stack: multi ? { frames: r.frames, meta: r.meta, r: r } : null });
   if (multi) { toast('Pile de ' + r.frames.length + ' plans : Z ' + r.meta.nz + ' · T ' + r.meta.nt + ' · C ' + r.meta.nc + ' (panneau « Pile »)'); }
 }
 function planeIndex(M, z, t, c) {

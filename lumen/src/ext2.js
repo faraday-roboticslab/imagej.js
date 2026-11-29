@@ -58,8 +58,8 @@ function ndarrayToImage(a, name) {
   if (dt === 'uint8') { var g = new Uint8Array(ab), r8 = new Uint8ClampedArray(n * 4); for (i = 0; i < n; i++) { r8[i * 4] = r8[i * 4 + 1] = r8[i * 4 + 2] = g[i]; r8[i * 4 + 3] = 255; } addImage(name, w, h, r8, {}); return; }
   var T = { uint16: Uint16Array, int16: Int16Array, uint32: Uint32Array, int32: Int32Array, float32: Float32Array, float64: Float64Array }[dt]; if (!T) throw new Error('Type non pris en charge : ' + dt);
   var raw = new Float32Array(new T(ab)), mn = Infinity, mx = -Infinity; for (i = 0; i < n; i++) { var v = raw[i]; if (!isFinite(v)) { raw[i] = v = 0; } if (v < mn) mn = v; if (v > mx) mx = v; }
-  var isInt16 = dt === 'uint16', bits = isInt16 ? (mx <= 255 ? 8 : mx <= 4095 ? 12 : 16) : 32, mxv = isInt16 ? (bits === 8 ? 255 : bits === 12 ? 4095 : 65535) : (mx > mn ? mx : mn + 1), mnv = isInt16 ? 0 : mn;
-  addImage(name, w, h, IO.rgbaFromRaw(raw, w, h, mn, mx > mn ? mx : mn + 1), { raw: isInt16 ? new Uint16Array(ab) : raw, maxv: mxv, minv: mnv, bits: bits });
+  var isInt16 = dt === 'uint16', bits = isInt16 ? (mx <= 255 ? 8 : mx <= 4095 ? 12 : 16) : 32, mxv = mx > mn ? mx : mn + 1, mnv = mn, satv = isInt16 ? (bits === 8 ? 255 : bits === 12 ? 4095 : 65535) : 0;
+  addImage(name, w, h, IO.rgbaFromRaw(raw, w, h, mn, mx > mn ? mx : mn + 1), { raw: isInt16 ? new Uint16Array(ab) : raw, maxv: mxv, minv: mnv, satv: satv, bits: bits });
 }
 var API = window.LumenAPI = {
   version: C.VERSION,

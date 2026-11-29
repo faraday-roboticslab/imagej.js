@@ -34,3 +34,9 @@ Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX,
 - Imports GeoJSON dans QuPath et macros dans Fiji : générés selon les formats documentés, **non testés** dans ces logiciels.
 - Pont ImJoy : la poignée de main (`initialized`) est émise, mais le service n'a pas été éprouvé contre un hôte ImJoy complet.
 - Le service worker, le déploiement webpack et le CI n'ont pas été exécutés sur GitHub Pages / Actions.
+
+## Données réelles (v0.4)
+
+- Image de démo réelle 16 bits : recadrage 320 x 320 de `heart_20x_2` du jeu BitDepth_NucSeg (Mahbod et al., Diagnostics 2021, 11(6):967, licence Apache 2.0).
+- `tests/e2e7.py` : 6 images DAPI (20x, 40x air, 40x huile, 63x huile), 16 bits natifs vs 8 bits, comparées aux masques annotés (F1 de 0,65 à 0,83 avec un pipeline classique sans réglage par image ; l'écart 16 vs 8 bits en F1 est de l'ordre de 0,03, dans les deux sens).
+- Intensités mesurées restituées dans les unités d'origine (ex. 252 à 7120).
