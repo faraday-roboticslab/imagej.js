@@ -8,6 +8,7 @@ async def main():
         await pg.evaluate("LUMEN.loadRealDemo()"); await pg.wait_for_timeout(1500)
         print(await pg.evaluate("()=>{const i=LUMEN.cur();return [i.name,i.bits,i.minv,i.maxv,i.w,i.h]}"))
         r=await pg.evaluate("async()=>{const r=await LUMEN.execute(LUMEN.cur(),LUMEN.P());return [r.particles.rows.length,r.thr]}"); print(r)
+        ok=await pg.evaluate("()=>{const c=document.querySelector('#cv');const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let s=0;for(let i=0;i<d.length;i+=4003)s+=d[i]+d[i+1];return s>1000&&getComputedStyle(document.querySelector('#empty')).display==='none'}"); print('PASS' if ok else 'FAIL','image affichée dans le visualiseur')
         await pg.screenshot(path='t8.png'); 
         await pg.evaluate("LUMEN.showCompare()"); await pg.wait_for_timeout(500); await pg.screenshot(path='t8c.png')
         print(errs); await b.close()

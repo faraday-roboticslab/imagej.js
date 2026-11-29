@@ -47,7 +47,7 @@ async function openSlide(S, name) {
     h('span', { class: 't', title: name }, '🗺️ ' + name),
     h('span', { class: 'm' }, S.w.toLocaleString('fr-FR') + ' × ' + S.h.toLocaleString('fr-FR') + ' px · ' + S.levels.length + ' niveau' + (S.levels.length > 1 ? 'x' : '') + (S.mpp ? ' · ' + S.mpp.toPrecision(3) + ' µm/px' : '') + (S.mag ? ' · ' + S.mag + 'x' : '')),
     h('span', { class: 'sp' }),
-    h('button', { class: 'sm', onclick: function () { zoomBy(1 / 1.6); } }, '−'), h('button', { class: 'sm', onclick: function () { zoomBy(1.6); } }, '+'), h('button', { class: 'sm', onclick: function () { fit(); } }, 'Ajuster'),
+    h('button', { class: 'sm', onclick: function () { zoomBy(1 / 1.6); } }, '−'), h('button', { class: 'sm', onclick: function () { zoomBy(1.6); } }, '+'), h('button', { class: 'sm', onclick: function () { wsiFit(); } }, 'Ajuster'),
     h('button', { class: 'sm pri', onclick: function () { extractView(); } }, '🔍 Analyser la vue'),
     h('button', { class: 'sm', onclick: function () { slideCountModal(); } }, '🧮 Compter toute la lame'),
     h('button', { class: 'sm', id: 'wsiExp', disabled: true, onclick: function () { slideExport(); } }, '📦 Exporter'),
@@ -56,10 +56,10 @@ async function openSlide(S, name) {
   document.body.append(root);
   VW = { S: S, name: name, root: root, cv: cv, info: info, prog: prog, mini: mini, cache: WSI.lru(400), pend: {}, scale: 1, cx: S.w / 2, cy: S.h / 2, dets: null, overview: null };
   if (S.mpp) { P.scale = { ppu: 1 / S.mpp, unit: 'µm' }; }
-  var ro = new ResizeObserver(function () { draw(); }); ro.observe(cv); VW.ro = ro;
+  var ro = new ResizeObserver(function () { wsiDraw(); }); ro.observe(cv); VW.ro = ro;
   var drag = null;
   cv.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, cx: VW.cx, cy: VW.cy }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
-  cv.addEventListener('pointermove', function (e) { if (!drag) return; VW.cx = drag.cx - (e.clientX - drag.x) / VW.scale; VW.cy = drag.cy - (e.clientY - drag.y) / VW.scale; draw(); });
+  cv.addEventListener('pointermove', function (e) { if (!drag) return; VW.cx = drag.cx - (e.clientX - drag.x) / VW.scale; VW.cy = drag.cy - (e.clientY - drag.y) / VW.scale; wsiDraw(); });
   cv.addEventListener('pointerup', function () { drag = null; cv.style.cursor = 'grab'; });
   cv.addEventListener('wheel', function (e) { e.preventDefault(); var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; zoomBy(Math.pow(1.0015, -e.deltaY), mx, my); }, { passive: false });
   root.tabIndex = 0; root.focus(); root.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSlide(); if (e.key === '+') zoomBy(1.4); if (e.key === '-') zoomBy(1 / 1.4); });
@@ -67,16 +67,16 @@ async function openSlide(S, name) {
   var li = S.levels.length - 1, L = S.levels[li], ov = await WSI.region(S, li, 0, 0, L.w, L.h, VW.cache), oc = h('canvas', { width: L.w, height: L.h });
   oc.getContext('2d').putImageData(new ImageData(ov.rgba, L.w, L.h), 0, 0); VW.overview = oc;
   var mw = 180, mh = Math.round(180 * S.h / S.w); if (mh > 180) { mh = 180; mw = Math.round(180 * S.w / S.h); } mini.width = mw; mini.height = mh;
-  mini.addEventListener('pointerdown', function (e) { var r = mini.getBoundingClientRect(); VW.cx = (e.clientX - r.left) / mw * S.w; VW.cy = (e.clientY - r.top) / mh * S.h; draw(); });
-  fit(); toast('Lame ouverte : molette pour zoomer, glisser pour se déplacer');
+  mini.addEventListener('pointerdown', function (e) { var r = mini.getBoundingClientRect(); VW.cx = (e.clientX - r.left) / mw * S.w; VW.cy = (e.clientY - r.top) / mh * S.h; wsiDraw(); });
+  wsiFit(); toast('Lame ouverte : molette pour zoomer, glisser pour se déplacer');
 }
 function closeSlide() { if (!VW) return; VW.stop = true; VW.ro.disconnect(); VW.root.remove(); VW = null; }
-function fit() { if (!VW) return; var r = VW.cv.getBoundingClientRect(); VW.scale = Math.min(r.width / VW.S.w, r.height / VW.S.h) * 0.95; VW.cx = VW.S.w / 2; VW.cy = VW.S.h / 2; draw(); }
+function wsiFit() { if (!VW) return; var r = VW.cv.getBoundingClientRect(); VW.scale = Math.min(r.width / VW.S.w, r.height / VW.S.h) * 0.95; VW.cx = VW.S.w / 2; VW.cy = VW.S.h / 2; wsiDraw(); }
 function zoomBy(k, mx, my) {
   if (!VW) return;
   var r = VW.cv.getBoundingClientRect(); if (mx == null) { mx = r.width / 2; my = r.height / 2; }
   var wx = VW.cx + (mx - r.width / 2) / VW.scale, wy = VW.cy + (my - r.height / 2) / VW.scale;
-  VW.scale = Math.max(0.002, Math.min(VW.scale * k, 8)); VW.cx = wx - (mx - r.width / 2) / VW.scale; VW.cy = wy - (my - r.height / 2) / VW.scale; draw();
+  VW.scale = Math.max(0.002, Math.min(VW.scale * k, 8)); VW.cx = wx - (mx - r.width / 2) / VW.scale; VW.cy = wy - (my - r.height / 2) / VW.scale; wsiDraw();
 }
 function levelFor(scale) { var S = VW.S, best = 0; for (var i = 0; i < S.levels.length; i++) { var d = S.w / S.levels[i].w; if (d <= 1 / scale * 1.01) best = i; } return best; }
 function tileCanvas(li, tx, ty) {
@@ -86,13 +86,13 @@ function tileCanvas(li, tx, ty) {
     WSI.tile(vw.S, li, tx, ty).then(function (T) {
       delete vw.pend[key]; if (!T) return; vw.cache.set(key, T);
       var cc = document.createElement('canvas'); cc.width = T.w; cc.height = T.h; cc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(T.rgba), T.w, T.h), 0, 0);
-      vw.cache.set('c' + key, cc); if (VW === vw) draw();
+      vw.cache.set('c' + key, cc); if (VW === vw) wsiDraw();
     }, function (e) { delete vw.pend[key]; vw.info.textContent = 'Tuile illisible : ' + e.message; });
   }
   return null;
 }
 var drawQ = 0;
-function draw() {
+function wsiDraw() {
   if (!VW || drawQ) return; drawQ = requestAnimationFrame(function () {
     drawQ = 0; if (!VW) return; var S = VW.S, cv = VW.cv, r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.imageSmoothingEnabled = VW.scale < 2;
@@ -166,7 +166,7 @@ async function slideCount(li, globalT) {
     }
   } finally { P.scale = scale0; }
   prog.style.display = 'none'; if (VW !== vw) return;
-  vw.dets = dets; vw.countInfo = { level: li, d: d, thr: thrInfo, pipe: pipeId(), secs: (performance.now() - t0) / 1000, stopped: vw.stop }; $('#wsiExp').disabled = !dets.length; draw();
+  vw.dets = dets; vw.countInfo = { level: li, d: d, thr: thrInfo, pipe: pipeId(), secs: (performance.now() - t0) / 1000, stopped: vw.stop }; $('#wsiExp').disabled = !dets.length; wsiDraw();
   var areaMm2 = S.mpp ? S.w * S.h * S.mpp * S.mpp / 1e6 : 0;
   X.modal({ title: '🧮 ' + dets.length.toLocaleString('fr-FR') + ' objets sur la lame', body: h('div', {},
     h('p', {}, (vw.stop ? 'Analyse interrompue. ' : '') + nx * ny + ' tuiles au niveau ' + li + ' en ' + vw.countInfo.secs.toFixed(1) + ' s. ' + (thrInfo ? 'Avec ' + thrInfo + '.' : 'Seuil calculé tuile par tuile.')),
@@ -192,7 +192,7 @@ async function openZarrSmart(url, level) {
   addFromTiff(url.split('/').filter(Boolean).pop(), await IO.readZarr(url, { level: level || 0 })); return 'image';
 }
 function openSlideFile() { var inp = h('input', { type: 'file', accept: '.svs,.tif,.tiff,.ndpi,.scn,.qptiff,.btf', style: 'display:none', onchange: async function () { var f = this.files[0]; inp.remove(); if (!f) return; try { await openSlide(await WSI.openTiff(f), f.name); } catch (e) { toast('Lame illisible : ' + e.message); } } }); document.body.append(inp); inp.click(); }
-window.LX3 = { exportPack: exportPack, openUrl: openUrl, openSlide: openSlide, closeSlide: closeSlide, zoomBy: zoomBy, fit: fit, slideCount: slideCount, extractView: extractView, openZarrSmart: openZarrSmart, slideExport: slideExport, openSlideFile: openSlideFile, WSI: WSI, FMT: FMT, vw: function () { return VW; } };
+window.LX3 = { exportPack: exportPack, openUrl: openUrl, openSlide: openSlide, closeSlide: closeSlide, zoomBy: zoomBy, fit: wsiFit, slideCount: slideCount, extractView: extractView, openZarrSmart: openZarrSmart, slideExport: slideExport, openSlideFile: openSlideFile, WSI: WSI, FMT: FMT, vw: function () { return VW; } };
 
 /* ================= suivi d'objets dans le temps ================= */
 var TRK = null;
@@ -212,7 +212,9 @@ async function trackObjects() {
 }
 function trackCompute() {
   var k = P.scale ? 1 / P.scale.ppu : 1, R = C.track(TRK.frames, { maxDist: TRK.maxDist, maxGap: TRK.maxGap });
-  TRK.all = R.tracks; TRK.tracks = R.tracks.filter(function (tr) { return tr.pts.length >= TRK.minLen; }); TRK.stats = TRK.tracks.map(function (tr) { return C.trackStats(tr, k, TRK.dt); });
+  TRK.ndiv = TRK.div === false ? 0 : C.trackDivisions(R.tracks, TRK.frames, { maxDist: TRK.maxDist });
+  if (TRK.div === false) R.tracks.forEach(function (tr) { tr.parent = 0; });
+  TRK.all = R.tracks; TRK.tracks = R.tracks.filter(function (tr) { return tr.pts.length >= TRK.minLen; }); TRK.stats = TRK.tracks.map(function (tr) { var s = C.trackStats(tr, k, TRK.dt); s.parent = tr.parent || 0; return s; });
 }
 function trackColor(id) { return 'hsl(' + (id * 47) % 360 + ',95%,62%)'; }
 function trackDraw(cv) {
@@ -221,6 +223,7 @@ function trackDraw(cv) {
   T.tracks.forEach(function (tr) {
     var pts = tr.pts.filter(function (p) { return p.t <= T.tcur; }); if (!pts.length || tr.pts[tr.pts.length - 1].t < T.tcur - 0) { if (!pts.length || pts[pts.length - 1].t < T.tcur - T.maxGap) return; }
     g.strokeStyle = g.fillStyle = trackColor(tr.id); g.beginPath(); pts.forEach(function (p, i) { if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }); g.stroke();
+    if (tr.parent && tr.tdiv <= T.tcur) { var mo = T.all[tr.parent - 1], mp = mo && mo.pts.filter(function (p) { return p.t === tr.tdiv - 1; })[0]; if (mp) { g.save(); g.setLineDash([4, 3]); g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(mp.x, mp.y); g.lineTo(tr.pts[0].x, tr.pts[0].y); g.stroke(); g.restore(); } }
     var l = pts[pts.length - 1]; g.beginPath(); g.arc(l.x, l.y, Math.max(2.5, img.w / 300), 0, 6.3); g.fill();
   });
 }
@@ -230,14 +233,14 @@ function trackModal() {
   function num(lbl, key, min, max, step) { var i = h('input', { type: 'number', min: min, max: max, step: step, value: T[key], style: 'width:80px', onchange: function () { T[key] = Math.max(min, Math.min(max, parseFloat(this.value) || min)); this.value = T[key]; trackCompute(); refreshT(); } }); return h('label', { style: 'display:flex;flex-direction:column;gap:3px;font-size:12px' }, lbl, i); }
   function refreshT() {
     var S = T.stats, n = S.length, full = S.filter(function (s) { return s.n === T.M.nt; }).length, ms = n ? S.reduce(function (a, s) { return a + s.speed; }, 0) / n : 0, md = n ? S.reduce(function (a, s) { return a + s.straight; }, 0) / n : 0;
-    sum.innerHTML = ''; sum.append(h('p', {}, h('b', {}, n + ' trajectoires'), ' d\'au moins ' + T.minLen + ' images (' + T.all.length + ' au total, ' + full + ' présentes du début à la fin). Vitesse moyenne ' + ms.toFixed(2) + ' ' + u + ' par ' + (T.dt === 1 ? 'image' : 'unité de temps') + ', rectitude moyenne ' + md.toFixed(2) + '.'));
-    var tb = h('table', {}, h('thead', {}, h('tr', {}, ['Piste', 'Images', 'Début', 'Fin', 'Chemin (' + u + ')', 'Déplacement net (' + u + ')', 'Vitesse', 'Rectitude'].map(function (x) { return h('th', {}, x); })))), body = h('tbody', {});
-    S.slice(0, 400).forEach(function (s) { body.append(h('tr', {}, [s.id, s.n, s.t0 + 1, s.t1 + 1, s.path.toFixed(1), s.net.toFixed(1), s.speed.toFixed(2), s.straight.toFixed(2)].map(function (x, i) { return h('td', i === 0 ? { style: 'color:' + trackColor(s.id) + ';font-weight:700' } : {}, String(x)); }))); });
+    sum.innerHTML = ''; sum.append(h('p', {}, h('b', {}, n + ' trajectoires'), ' d\'au moins ' + T.minLen + ' images (' + T.all.length + ' au total, ' + full + ' présentes du début à la fin, ' + (T.ndiv || 0) + ' division(s) détectée(s)). Vitesse moyenne ' + ms.toFixed(2) + ' ' + u + ' par ' + (T.dt === 1 ? 'image' : 'unité de temps') + ', rectitude moyenne ' + md.toFixed(2) + '.'));
+    var tb = h('table', {}, h('thead', {}, h('tr', {}, ['Piste', 'Mère', 'Images', 'Début', 'Fin', 'Chemin (' + u + ')', 'Déplacement net (' + u + ')', 'Vitesse', 'Rectitude'].map(function (x) { return h('th', {}, x); })))), body = h('tbody', {});
+    S.slice(0, 400).forEach(function (s) { body.append(h('tr', {}, [s.id, s.parent || '', s.n, s.t0 + 1, s.t1 + 1, s.path.toFixed(1), s.net.toFixed(1), s.speed.toFixed(2), s.straight.toFixed(2)].map(function (x, i) { return h('td', i === 0 ? { style: 'color:' + trackColor(s.id) + ';font-weight:700' } : {}, String(x)); }))); });
     tb.append(body); tbWrap.innerHTML = ''; tbWrap.append(tb); trackDraw(cv);
   }
   X.modal({ title: '🛰️ Suivi d\'objets · ' + T.M.nt + ' images', wide: true, body: h('div', {},
-    h('p', { class: 'tip' }, 'Chaque image est segmentée par le pipeline #' + T.pipe + ', puis les objets sont reliés d\'une image à la suivante par affectation optimale (plus petite somme des carrés des distances, comme LapTrack / TrackMate LAP). Divisions et fusions non gérées.'),
-    h('div', { class: 'row', style: 'gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px' }, num('Déplacement max. (px)', 'maxDist', 1, 500, 1), num('Images manquantes tolérées', 'maxGap', 0, 5, 1), num('Longueur min. (images)', 'minLen', 1, 1000, 1), num('Intervalle entre images', 'dt', 0.001, 1e6, 0.001)),
+    h('p', { class: 'tip' }, 'Chaque image est segmentée par le pipeline #' + T.pipe + ', puis les objets sont reliés d\'une image à la suivante par affectation optimale (plus petite somme des carrés des distances, comme LapTrack / TrackMate LAP). Une piste qui naît à côté d\'une piste qui continue, avec deux filles plus petites que la mère, est notée comme division (trait blanc pointillé). Fusions non gérées.'),
+    h('div', { class: 'row', style: 'gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px' }, h('label', { style: 'display:flex;gap:6px;align-items:center;font-size:12px' }, h('input', { type: 'checkbox', checked: T.div !== false, onchange: function () { T.div = this.checked; trackCompute(); refreshT(); } }), 'Divisions'), num('Déplacement max. (px)', 'maxDist', 1, 500, 1), num('Images manquantes tolérées', 'maxGap', 0, 5, 1), num('Longueur min. (images)', 'minLen', 1, 1000, 1), num('Intervalle entre images', 'dt', 0.001, 1e6, 0.001)),
     cv, h('div', { class: 'row', style: 'gap:10px;align-items:center;margin-top:6px' }, h('span', {}, 'Image'), ts, tl), sum, tbWrap),
     actions: [{ label: '📦 Exporter (ZIP)', primary: true, fn: function () { trackExport(); return false; } }, { label: 'Fermer' }] });
   refreshT();
@@ -245,13 +248,14 @@ function trackModal() {
 function trackTables() {
   var T = TRK, k = P.scale ? 1 / P.scale.ppu : 1, u = P.scale ? P.scale.unit : 'px';
   var spots = 'piste;image;x_px;y_px;x_' + u + ';y_' + u + ';aire;intensite_moyenne\n' + T.tracks.map(function (tr) { return tr.pts.map(function (p) { var d = T.frames[p.t][p.i]; return [tr.id, p.t + 1, p.x.toFixed(2), p.y.toFixed(2), (p.x * k).toFixed(3), (p.y * k).toFixed(3), d.area.toFixed(3), d.mean.toFixed(3)].join(';'); }).join('\n'); }).join('\n');
-  var tracks = 'piste;images;debut;fin;duree;chemin_' + u + ';deplacement_net_' + u + ';vitesse;rectitude\n' + T.stats.map(function (s) { return [s.id, s.n, s.t0 + 1, s.t1 + 1, s.duration, s.path.toFixed(3), s.net.toFixed(3), s.speed.toFixed(4), s.straight.toFixed(4)].join(';'); }).join('\n');
+  var tracks = 'piste;mere;images;debut;fin;duree;chemin_' + u + ';deplacement_net_' + u + ';vitesse;rectitude\n' + T.stats.map(function (s) { return [s.id, s.parent || '', s.n, s.t0 + 1, s.t1 + 1, s.duration, s.path.toFixed(3), s.net.toFixed(3), s.speed.toFixed(4), s.straight.toFixed(4)].join(';'); }).join('\n');
   var napari = 'track_id,t,y,x\n' + T.tracks.map(function (tr) { return tr.pts.map(function (p) { return [tr.id, p.t, p.y.toFixed(2), p.x.toFixed(2)].join(','); }).join('\n'); }).join('\n');
-  return { spots: spots, tracks: tracks, napari: napari };
+  var lin = 'fille;mere;image_de_division\n' + T.tracks.filter(function (tr) { return tr.parent; }).map(function (tr) { return [tr.id, tr.parent, tr.tdiv + 1].join(';'); }).join('\n');
+  return { spots: spots, tracks: tracks, napari: napari, lineage: lin };
 }
 async function trackExport() {
   var T = TRK, tb = trackTables(), base = T.img.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_');
-  var readme = 'LUMEN v' + C.VERSION + ' · suivi d\'objets\nImage : ' + T.img.name + ' (' + T.M.nt + ' images)\nPipeline de détection : #' + T.pipe + '\nLiaison : affectation optimale image par image, déplacement max. ' + T.maxDist + ' px, ' + T.maxGap + ' image(s) manquante(s) tolérée(s), longueur min. ' + T.minLen + '\nDivisions et fusions non gérées.\n\npistes_points.csv : une ligne par objet et par image\npistes_resume.csv : une ligne par trajectoire\nnapari_tracks.csv : colonnes track_id,t,y,x (viewer.add_tracks(numpy.loadtxt("napari_tracks.csv", delimiter=",", skiprows=1)))\n';
-  await X.save(base + '_suivi_lumen.zip', IO.zip([{ name: 'LISEZ-MOI.txt', data: readme }, { name: 'pistes_points.csv', data: tb.spots }, { name: 'pistes_resume.csv', data: tb.tracks }, { name: 'napari_tracks.csv', data: tb.napari }, { name: 'pipeline.json', data: pipeJSON() }]));
+  var readme = 'LUMEN v' + C.VERSION + ' · suivi d\'objets\nImage : ' + T.img.name + ' (' + T.M.nt + ' images)\nPipeline de détection : #' + T.pipe + '\nLiaison : affectation optimale image par image, déplacement max. ' + T.maxDist + ' px, ' + T.maxGap + ' image(s) manquante(s) tolérée(s), longueur min. ' + T.minLen + '\nDivisions : ' + (T.ndiv || 0) + ' (lignage.csv : fille, mère, image) ; fusions non gérées.\n\npistes_points.csv : une ligne par objet et par image\npistes_resume.csv : une ligne par trajectoire\nnapari_tracks.csv : colonnes track_id,t,y,x (viewer.add_tracks(numpy.loadtxt("napari_tracks.csv", delimiter=",", skiprows=1)))\n';
+  await X.save(base + '_suivi_lumen.zip', IO.zip([{ name: 'LISEZ-MOI.txt', data: readme }, { name: 'pistes_points.csv', data: tb.spots }, { name: 'pistes_resume.csv', data: tb.tracks }, { name: 'napari_tracks.csv', data: tb.napari }, { name: 'lignage.csv', data: tb.lineage }, { name: 'pipeline.json', data: pipeJSON() }]));
 }
 window.LX3.trackObjects = trackObjects; window.LX3.trk = function () { return TRK; }; window.LX3.trackTables = trackTables; window.LX3.analyze3D = analyze3D;

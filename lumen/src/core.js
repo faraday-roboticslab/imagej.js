@@ -1,7 +1,7 @@
 /* LUMEN core : algorithmes d'analyse d'image (purs, sans DOM) */
 (function (root) {
 'use strict';
-var C = { VERSION: '0.6' };
+var C = { VERSION: '0.7' };
 
 /* ---------- canaux & points ---------- */
 C.toChannel = function (rgba, w, h, ch) {
@@ -596,6 +596,113 @@ C.trackStats = function (tr, k, dt) {
   k = k || 1; dt = dt || 1; var p = tr.pts, path = 0, i; for (i = 1; i < p.length; i++) path += Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
   var net = Math.hypot(p[p.length - 1].x - p[0].x, p[p.length - 1].y - p[0].y), dur = (p[p.length - 1].t - p[0].t) * dt;
   return { id: tr.id, n: p.length, t0: p[0].t, t1: p[p.length - 1].t, duration: dur, path: path * k, net: net * k, speed: dur > 0 ? path * k / dur : 0, straight: path > 0 ? net / path : 0 };
+};
+
+/* ---------- polygones -> étiquettes (remplissage pair-impair, trous compris) ---------- */
+C.fillRings = function (labels, w, h, rings, id) { /* rings : [[x,y],...][] d'un même objet */
+  var y0 = Infinity, y1 = -Infinity, r, k, n = 0; rings.forEach(function (R) { R.forEach(function (p) { if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }); });
+  for (var y = Math.max(0, Math.floor(y0)); y <= Math.min(h - 1, Math.ceil(y1)); y++) {
+    var yc = y + 0.5, xs = [];
+    for (r = 0; r < rings.length; r++) { var R = rings[r]; for (k = 0; k < R.length; k++) { var a = R[k], b = R[(k + 1) % R.length]; if ((a[1] <= yc && b[1] > yc) || (b[1] <= yc && a[1] > yc)) xs.push(a[0] + (yc - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); } }
+    xs.sort(function (p, q) { return p - q; });
+    for (k = 0; k + 1 < xs.length; k += 2) { var xa = Math.max(0, Math.ceil(xs[k] - 0.5)), xb = Math.min(w - 1, Math.ceil(xs[k + 1] - 0.5) - 1); for (var x = xa; x <= xb; x++) { labels[y * w + x] = id; n++; } }
+  }
+  return n;
+};
+/* GeoJSON (QuPath, napari, autres) -> objets {kind:'polygon'|'point', rings, x, y, name, cls, type} */
+C.parseGeoJSON = function (txt) {
+  var o = typeof txt === 'string' ? JSON.parse(txt) : txt, feats = Array.isArray(o) ? o : o.type === 'FeatureCollection' ? o.features : o.type === 'Feature' ? [o] : [], out = [];
+  feats.forEach(function (f) {
+    var g = f.geometry, p = f.properties || {}; if (!g) return;
+    var meta = { name: p.name || '', cls: p.classification && (p.classification.name || p.classification) || '', type: p.objectType || p.object_type || '' };
+    var poly = function (coords) { var rings = coords.map(function (r) { var q = r.map(function (c) { return [c[0], c[1]]; }); if (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop(); return q; }).filter(function (r) { return r.length >= 3; }); if (!rings.length) return; var sx = 0, sy = 0; rings[0].forEach(function (c) { sx += c[0]; sy += c[1]; }); out.push(Object.assign({ kind: 'polygon', rings: rings, x: sx / rings[0].length, y: sy / rings[0].length }, meta)); };
+    if (g.type === 'Polygon') poly(g.coordinates);
+    else if (g.type === 'MultiPolygon') g.coordinates.forEach(poly);
+    else if (g.type === 'Point') out.push(Object.assign({ kind: 'point', x: g.coordinates[0], y: g.coordinates[1] }, meta));
+    else if (g.type === 'MultiPoint') g.coordinates.forEach(function (c) { out.push(Object.assign({ kind: 'point', x: c[0], y: c[1] }, meta)); });
+  });
+  return out;
+};
+
+/* ---------- divisions : une piste qui naît près d'une piste qui continue devient sa fille ---------- */
+/* tracks issus de C.track ; frames[t][i].area facultatif ; ajoute tr.parent (id) et renvoie le nombre de divisions */
+C.trackDivisions = function (tracks, frames, opt) {
+  opt = opt || {}; var D = opt.maxDist > 0 ? opt.maxDist : 15, D2 = D * D, at = {}, n = 0;
+  tracks.forEach(function (tr) { tr.parent = 0; tr.pts.forEach(function (p, k) { (at[p.t] = at[p.t] || []).push({ tr: tr, k: k }); }); });
+  var cands = [];
+  tracks.forEach(function (B) {
+    var b0 = B.pts[0], t = b0.t; if (t === 0 || B.pts.length < (opt.minLen || 2)) return;
+    (at[t - 1] || []).forEach(function (e) {
+      var A = e.tr, m = A.pts[e.k], nx = A.pts[e.k + 1]; if (A === B || !nx || nx.t !== t) return; /* la mère doit continuer à l'image suivante (l'autre fille) */
+      var dx = m.x - b0.x, dy = m.y - b0.y, d2 = dx * dx + dy * dy; if (d2 > D2) return;
+      if (opt.useArea !== false && frames) { var am = frames[t - 1][m.i].area, a1 = frames[t][nx.i].area, a2 = frames[t][b0.i].area; if (am > 0 && a1 > 0 && a2 > 0 && (a1 > 0.9 * am || a2 > 0.9 * am)) return; } /* chaque fille est plus petite que la mère */
+      cands.push({ d2: d2, A: A, B: B, t: t });
+    });
+  });
+  cands.sort(function (p, q) { return p.d2 - q.d2; }); var usedM = {};
+  cands.forEach(function (c) { var key = c.A.id + '_' + c.t; if (c.B.parent || usedM[key]) return; c.B.parent = c.A.id; c.B.tdiv = c.t; usedM[key] = 1; n++; });
+  return n;
+};
+
+/* ---------- Cellpose : des flux aux masques (post-traitement de Stringer et al. 2021) ---------- */
+/* dY, dX, cellprob : Float32Array (w*h), à la taille de l'image ; opt {cellprob (0), flow (0.4), niter (200), minSize (15)} */
+C.cpMasks = function (dY, dX, cellprob, w, h, opt) {
+  opt = opt || {}; var n = w * h, thr = opt.cellprob == null ? 0 : opt.cellprob, niter = opt.niter || 200, i, k;
+  var idx = []; for (i = 0; i < n; i++) if (cellprob[i] > thr) idx.push(i);
+  var N = idx.length, labels = new Int32Array(n); if (!N) return { labels: labels, n: 0 };
+  var py = new Float32Array(N), px = new Float32Array(N), fy = new Float32Array(n), fx = new Float32Array(n);
+  for (k = 0; k < N; k++) { i = idx[k]; py[k] = (i / w) | 0; px[k] = i % w; fy[i] = dY[i] / 5; fx[i] = dX[i] / 5; }
+  var H1 = h - 1, W1 = w - 1;
+  for (var it = 0; it < niter; it++) for (k = 0; k < N; k++) {
+    var y = py[k], x = px[k], y0 = y | 0, x0 = x | 0, y1 = y0 < H1 ? y0 + 1 : y0, x1 = x0 < W1 ? x0 + 1 : x0, wy = y - y0, wx = x - x0, a = y0 * w + x0, b = y0 * w + x1, c = y1 * w + x0, d = y1 * w + x1;
+    var vy = (fy[a] * (1 - wx) + fy[b] * wx) * (1 - wy) + (fy[c] * (1 - wx) + fy[d] * wx) * wy, vx = (fx[a] * (1 - wx) + fx[b] * wx) * (1 - wy) + (fx[c] * (1 - wx) + fx[d] * wx) * wy;
+    y += vy; x += vx; py[k] = y < 0 ? 0 : y > H1 ? H1 : y; px[k] = x < 0 ? 0 : x > W1 ? W1 : x;
+  }
+  /* histogramme des points d'arrivée, germes = maxima locaux (5x5) avec plus de 10 points, extension 5 fois en 3x3 là où h > 2 */
+  var hist = new Int32Array(n), fin = new Int32Array(N);
+  for (k = 0; k < N; k++) { i = (py[k] | 0) * w + (px[k] | 0); fin[k] = i; hist[i]++; }
+  var seeds = [];
+  for (i = 0; i < n; i++) { var hv = hist[i]; if (hv <= 10) continue; var yy = (i / w) | 0, xx = i % w, isMax = true; for (var dy = -2; dy <= 2 && isMax; dy++) for (var dx = -2; dx <= 2; dx++) { var y2 = yy + dy, x2 = xx + dx; if (y2 < 0 || x2 < 0 || y2 >= h || x2 >= w) continue; if (hist[y2 * w + x2] > hv) { isMax = false; break; } } if (isMax) seeds.push(i); }
+  seeds.sort(function (p, q) { return hist[q] - hist[p]; });
+  var M = new Int32Array(n);
+  seeds.forEach(function (s, si) {
+    var cur = [s], inSet = {}; inSet[s] = 1;
+    for (var e = 0; e < 5; e++) { var nxt = []; cur.forEach(function (q) { var qy = (q / w) | 0, qx = q % w; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var y2 = qy + dy, x2 = qx + dx; if (y2 < 0 || x2 < 0 || y2 >= h || x2 >= w) continue; var j = y2 * w + x2; if (hist[j] > 2 && !inSet[j]) { inSet[j] = 1; nxt.push(j); } } }); cur = cur.concat(nxt); }
+    cur.forEach(function (q) { M[q] = si + 1; });
+  });
+  var cnt = new Int32Array(seeds.length + 1); for (k = 0; k < N; k++) { var L = M[fin[k]]; labels[idx[k]] = L; cnt[L]++; }
+  /* masques géants (> 40 % de l'image) et minuscules supprimés */
+  var big = n * 0.4, minS = opt.minSize == null ? 15 : opt.minSize, keep = new Int32Array(seeds.length + 1), nk = 0;
+  for (k = 1; k <= seeds.length; k++) if (cnt[k] >= minS && cnt[k] <= big) keep[k] = 1;
+  /* contrôle de cohérence des flux : erreur quadratique moyenne entre flux du réseau et flux recalculés depuis chaque masque */
+  var ft = opt.flow == null ? 0.4 : opt.flow;
+  if (ft > 0) { var err = C.cpFlowError(labels, seeds.length, dY, dX, w, h); for (k = 1; k <= seeds.length; k++) if (keep[k] && err[k] > ft) keep[k] = 0; }
+  for (k = 1; k <= seeds.length; k++) if (keep[k]) keep[k] = ++nk;
+  for (i = 0; i < n; i++) labels[i] = keep[labels[i]];
+  return { labels: labels, n: nk, seeds: seeds.length };
+};
+/* flux théoriques d'un masque : diffusion de chaleur depuis le centre, gradient normalisé (masks_to_flows) ; renvoie l'erreur par étiquette */
+C.cpFlowError = function (labels, nl, dY, dX, w, h) {
+  var bb = []; for (var k = 0; k <= nl; k++) bb.push([Infinity, Infinity, -1, -1, 0]);
+  for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { var L = labels[y * w + x]; if (!L) continue; var B = bb[L]; if (x < B[0]) B[0] = x; if (y < B[1]) B[1] = y; if (x > B[2]) B[2] = x; if (y > B[3]) B[3] = y; B[4]++; }
+  var err = new Float32Array(nl + 1);
+  for (k = 1; k <= nl; k++) {
+    B = bb[k]; if (!B[4]) continue; var bw = B[2] - B[0] + 3, bh = B[3] - B[1] + 3, m = new Uint8Array(bw * bh), T = new Float64Array(bw * bh), T2 = new Float64Array(bw * bh), xs = [], ys = [], i, j;
+    for (y = B[1]; y <= B[3]; y++) for (x = B[0]; x <= B[2]; x++) if (labels[y * w + x] === k) { m[(y - B[1] + 1) * bw + x - B[0] + 1] = 1; xs.push(x - B[0] + 1); ys.push(y - B[1] + 1); }
+    /* centre : pixel du masque le plus proche de la médiane */
+    var sx = xs.slice().sort(function (p, q) { return p - q; }), sy = ys.slice().sort(function (p, q) { return p - q; }), mx = sx[sx.length >> 1], my = sy[sy.length >> 1], best = 0, bd = Infinity;
+    for (i = 0; i < xs.length; i++) { var dd = (xs[i] - mx) * (xs[i] - mx) + (ys[i] - my) * (ys[i] - my); if (dd < bd) { bd = dd; best = i; } }
+    var ci = ys[best] * bw + xs[best], niter = 2 * (bw + bh - 4);
+    for (var it = 0; it < niter; it++) {
+      T[ci] += 1;
+      for (i = 0; i < xs.length; i++) { j = ys[i] * bw + xs[i]; T2[j] = (T[j] + T[j - 1] + T[j + 1] + T[j - bw] + T[j + bw] + T[j - bw - 1] + T[j - bw + 1] + T[j + bw - 1] + T[j + bw + 1]) / 9; }
+      for (i = 0; i < xs.length; i++) { j = ys[i] * bw + xs[i]; T[j] = T2[j]; }
+    }
+    var e = 0;
+    for (i = 0; i < xs.length; i++) { j = ys[i] * bw + xs[i]; var gy = T[j + bw] - T[j - bw], gx = T[j + 1] - T[j - 1], nn = Math.sqrt(gy * gy + gx * gx) + 1e-20; gy /= nn; gx /= nn; var gi = (ys[i] - 1 + B[1]) * w + xs[i] - 1 + B[0], ey = gy - dY[gi] / 5, ex = gx - dX[gi] / 5; e += ey * ey + ex * ex; }
+    err[k] = e / xs.length;
+  }
+  return err;
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = C; else root.LumenCore = C;

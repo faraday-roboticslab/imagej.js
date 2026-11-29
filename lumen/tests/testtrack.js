@@ -10,3 +10,7 @@ const F=JSON.parse(JSON.stringify(J.frames)), long=R.tracks.find(t=>t.pts.length
 const base=C.track(J.frames,{maxDist:20,maxGap:1}).tracks.length, g0=C.track(F,{maxDist:20,maxGap:0}).tracks.length, g1=C.track(F,{maxDist:20,maxGap:1}).tracks.length, okg=g1===base&&g0===R.tracks.length+1;
 console.log(okg?'PASS':'FAIL','fermeture de trou : une détection retirée coupe la piste sans tolérance ('+R.tracks.length+' -> '+g0+'), la piste est recousue avec tolérance d\'une image ('+base+' -> '+g1+')');
 console.log(a&&b&&okg?'ALL PASS':'SOME FAIL');
+// divisions : comparaison aux scissions proposées par LapTrack (même distance max)
+{ const R2=C.track(J.frames,{maxDist:20,maxGap:0}); const n=C.trackDivisions(R2.tracks,J.frames,{maxDist:20}); const nNoArea=C.trackDivisions(JSON.parse(JSON.stringify(R2.tracks)),J.frames,{maxDist:20,useArea:false});
+  const mine=new Set(R2.tracks.filter(t=>t.parent).map(t=>t.pts[0].t+'_'+t.pts[0].i)), ref=new Set(J.laptrack_div.map(d=>d.join('_'))); let common=0; mine.forEach(k=>{if(ref.has(k))common++;});
+  console.log('divisions LUMEN',n,'(sans critère de taille :',nNoArea+') | filles proposées par LapTrack',ref.size,'| communes',common); }

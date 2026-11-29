@@ -49,6 +49,17 @@ Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX,
 | Pack exporté rejoué dans ImageJ et QuPath 0.6 | 44 / 44 objets, aires identiques, intensité 16 bits identique (écart 2e-6) |
 | Hôte imjoy-core 0.14 | viewImage, setPipeline, run, getResults, getLabels, getImage, ndarray : OK |
 
+## Validation (v0.7)
+| Contrôle | Résultat |
+|---|---|
+| Reconstruction Cellpose JS vs `cellpose.dynamics.compute_masks`, mêmes flux, 3 images de masques réels | F1 (IoU 0,5) 1,000 / 0,997 / 0,989 |
+| Réseau Cellpose (architecture officielle, poids aléatoires) : navigateur vs onnxruntime Python | écart max 2e-7 |
+| Détections LUMEN -> QuPath 0.6 -> export GeoJSON -> LUMEN comme référence | 44 / 44, F1 1,00 |
+| Annotations dessinées dans QuPath (ellipse, rectangle, polygone) mesurées par LUMEN | aires à moins de 0,3 % de celles de QuPath |
+| Divisions sur HeLa réel | 22 détectées, dont 21 parmi les 60 scissions proposées par LapTrack ; pas de vérité terrain de lignage |
+
+Cellpose n'a pas été testé avec ses poids pré-entraînés (non téléchargeables dans l'environnement de test, et non redistribuables ici).
+
 ## Validation (v0.6)
 | Contrôle | Résultat |
 |---|---|
@@ -62,10 +73,10 @@ Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX,
 Reproduire : `python3 fixtures/make_stardist_refs.py && node teststardist.js && node test3dws.js`, `python3 fixtures/make_track_refs.py && node testtrack.js`, puis `sh serve.sh` et `e2e12.py`, `e2e13.py`, `e2e14.py`. Les modèles sont régénérés par `fixtures/convert_stardist_onnx.py`.
 
 ## Limites connues
-- Cellpose n'est pas intégré (poids non redistribués ici, post-traitement par flux non écrit).
+- Cellpose : moteur intégré mais poids à fournir par l'utilisateur (licence non commerciale des modèles pré-entraînés) ; non testé avec les poids officiels ; Cellpose-SAM (v4) trop lourd pour le navigateur.
 - StarDist 3D non intégré : en 3D, la segmentation reste plan par plan puis assemblage et watershed 3D.
-- Suivi : pas de divisions ni de fusions, pas de lignage.
-- Pas de rendu 3D du volume.
+- Suivi : divisions par règle simple (proximité et taille), non validées contre une vérité terrain ; pas de fusions.
+- Vue 3D : projection du maximum seulement, pas de rendu volumique ni de surfaces.
 - CZI compressé en JPEG-XR et ND2 ancien (JPEG 2000) : conversion Bio-Formats nécessaire (message explicite).
 - SVS en JPEG 2000 (Aperio 33003/33005), MRXS, VSI : non lus, conversion en TIFF pyramidal.
 - Le comptage sur lame applique le pipeline par tuiles de 1024 px : les objets plus grands que la marge de 64 px peuvent être coupés.

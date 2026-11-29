@@ -34,9 +34,14 @@ var PRESET_ONNX_NORM = [['percentile', 'Percentiles 1-99,8 % (usuel)'], ['minmax
 OPS.plugin = { name: 'Plugin JavaScript', cat: 'plug', defs: { pid: '', src: '', hash: '', params: {} }, ui: [], custom: function (st, card) { pluginUI(st, card); },
   fields: [{ k: 'pid', t: 'str', max: 64 }, { k: 'src', t: 'str', max: 200000 }, { k: 'hash', t: 'str', max: 16 }, { k: 'params', t: 'obj' }], code: true };
 OPS.stardist = { name: 'StarDist (noyaux, IA)', cat: 'plug', defs: { kind: 'fluo', prob: 0, nms: 0.3 }, ui: [
-  { k: 'kind', t: 'sel', l: 'Modèle pré-entraîné', o: [['fluo', 'Fluorescence (DAPI, Hoechst…)'], ['he', 'Histologie H&E (couleur)']] },
-  { k: 'prob', t: 'rng', l: 'Seuil de probabilité (0 = valeur du modèle)', min: 0, max: 0.95, step: 0.01, u: '' },
-  { k: 'nms', t: 'rng', l: 'Recouvrement toléré', min: 0.05, max: 0.8, step: 0.05, u: '' }] };
+  { k: 'kind', t: 'sel', l: 'Modèle', o: [['fluo', 'Fluorescence (DAPI…)'], ['he', 'Histologie H&E']] },
+  { k: 'prob', t: 'rng', l: 'Seuil (0 = auto)', min: 0, max: 0.95, step: 0.01, u: '' },
+  { k: 'nms', t: 'rng', l: 'Recouvrement', min: 0.05, max: 0.8, step: 0.05, u: '' }] };
+OPS.cellpose = { name: 'Cellpose (cellules, IA)', cat: 'plug', defs: { model: '', sha: '', diam: 30, mean: '30', cellprob: 0, flow: 0.4 }, fields: [{ k: 'model', t: 'str', max: 120 }, { k: 'sha', t: 'str', max: 16 }], custom: function (st, card) { cellposeUI(st, card); }, ui: [
+  { k: 'diam', t: 'rng', l: 'Diamètre', min: 5, max: 200, step: 1, u: ' px' },
+  { k: 'mean', t: 'sel', l: 'Type', o: [['30', 'Cellules (cyto)'], ['17', 'Noyaux (nuclei)']] },
+  { k: 'cellprob', t: 'rng', l: 'Seuil prob.', min: -6, max: 6, step: 0.5, u: '' },
+  { k: 'flow', t: 'rng', l: 'Tolérance flux', min: 0, max: 3, step: 0.1, u: '' }] };
 OPS.onnx = { name: 'Segmentation IA (ONNX)', cat: 'plug', defs: { model: '', sha: '', norm: 'percentile', ch: '1', layout: 'nchw', tile: '0', mult: 32, outCh: 0, act: 'auto', prob: 0.5 }, custom: function (st, card) { onnxUI(st, card); }, ui: [
   { k: 'norm', t: 'sel', l: 'Normalisation', o: PRESET_ONNX_NORM },
   { k: 'ch', t: 'sel', l: 'Canaux d\'entrée', o: [['1', '1 (niveaux de gris)'], ['3', '3 (gris répété)']] },
@@ -104,6 +109,12 @@ async function runJS(img, pl) {
         } catch (e2) { warn.push('Étape ' + (i + 1) + ' : ' + e2.message); info[i] = { text: 'erreur' }; }
         break;
       }
+      case 'cellpose':
+        try {
+          var cpo = await ONX.cellpose(gray, w, ht, st, function (m) { var e = document.getElementById('stPos'); if (e) e.textContent = m; }), e5 = document.getElementById('stPos'); if (e5 && /Cellpose/.test(e5.textContent)) e5.textContent = 'Prêt';
+          mask = C.labelsToMask(cpo.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: cpo.n + ' cellules détectées' };
+        } catch (e6) { warn.push('Étape ' + (i + 1) + ' : ' + e6.message); info[i] = { text: 'erreur' }; }
+        break;
       case 'stardist':
         try {
           var sdSrc = st.kind === 'he' ? { rgba: img.raw ? null : img.rgba } : { gray: gray }, sd = await ONX.stardist(sdSrc, w, ht, st, function (m) { var e = document.getElementById('stPos'); if (e) e.textContent = m; });
@@ -131,7 +142,7 @@ async function runJS(img, pl) {
   return { gray: gray, mask: mask, hist: hs, thr: thr, particles: particles, info: info, warn: warn, engine: 'js' };
 }
 async function execute(img, pl) {
-  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist'); });
+  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose'); });
   if (E.mode === 'py' && E.ready && !needJS) {
     try { await new Promise(function (r) { setTimeout(r, 0); }); return E.run(img, pl.steps); }
     catch (e) { setEngine('js'); toast('Python indisponible (' + String(e.message || e).slice(0, 60) + ') : retour au moteur JS'); }
@@ -236,7 +247,7 @@ function draw() {
   var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.fillStyle = vpBg(); cx.fillRect(0, 0, W, H);
-  var img = cur(); $('#empty').style.display = img ? 'none' : 'flex';
+  var img = cur(); $('#empty').style.display = img ? 'none' : 'flex'; document.body.classList.toggle('noimg', !img);
   if (!img || !dispCanvas) return;
   cx.imageSmoothingEnabled = V.s < 1; cx.drawImage(dispCanvas, V.ox, V.oy, img.w * V.s, img.h * V.s);
   cx.strokeStyle = '#3a4a5e'; cx.lineWidth = 1; cx.strokeRect(V.ox + 0.5, V.oy + 0.5, img.w * V.s, img.h * V.s);
@@ -403,6 +414,7 @@ var DESC = {
   fill: function (s, L) { return L('remplissage des trous', 'hole filling'); },
   watershed: function (s, L) { return L('séparation des objets contigus par watershed sur carte de distance (distance minimale entre centres ' + s.sep + ' px, tolérance de fusion ' + s.tol + ' px)', 'splitting of touching objects by distance-map watershed (minimum centre distance ' + s.sep + ' px, merge tolerance ' + s.tol + ' px)'); },
   plugin: function (s, L) { return L('plugin JavaScript « ' + s.pid + ' » (empreinte du code ' + s.hash + ', paramètres ' + JSON.stringify(s.params) + ')', 'JavaScript plugin "' + s.pid + '" (code fingerprint ' + s.hash + ', parameters ' + JSON.stringify(s.params) + ')'); },
+  cellpose: function (s, L) { return L('segmentation des cellules par Cellpose (Stringer et al., Nat. Methods 2021 ; modèle ' + s.model + ', empreinte ' + s.sha + ', exécuté par ONNX Runtime Web ; diamètre ' + s.diam + ' px, seuil de probabilité ' + s.cellprob + ', tolérance sur les flux ' + s.flow + ' ; reconstruction des masques à partir des flux réimplémentée en JavaScript)', 'cell segmentation with Cellpose (Stringer et al., Nat. Methods 2021; model ' + s.model + ', fingerprint ' + s.sha + ', run with ONNX Runtime Web; diameter ' + s.diam + ' px, cell probability threshold ' + s.cellprob + ', flow threshold ' + s.flow + '; mask reconstruction from flows reimplemented in JavaScript)'); },
   stardist: function (s, L) { var nm = s.kind === 'he' ? '2D_versatile_he' : '2D_versatile_fluo', pt = s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692 : 0.479); return L('segmentation des noyaux par StarDist (Schmidt et al., MICCAI 2018 ; modèle pré-entraîné ' + nm + ' converti en ONNX, exécuté par ONNX Runtime Web ; normalisation aux percentiles 1 et 99,8 ; seuil de probabilité ' + pt + ', recouvrement toléré ' + s.nms + ')', 'nuclei segmentation with StarDist (Schmidt et al., MICCAI 2018; pretrained model ' + nm + ' converted to ONNX, run with ONNX Runtime Web; 1 to 99.8 percentile normalization; probability threshold ' + pt + ', NMS threshold ' + s.nms + ')'); },
   onnx: function (s, L) { return L('segmentation par réseau de neurones (ONNX Runtime Web, modèle ' + s.model + ', empreinte ' + s.sha + ', normalisation ' + s.norm + ', seuil de probabilité ' + s.prob + ')', 'neural-network segmentation (ONNX Runtime Web, model ' + s.model + ', fingerprint ' + s.sha + ', ' + s.norm + ' normalisation, probability threshold ' + s.prob + ')'); },
   pycode: function (s, L) { return L('étape Python personnalisée (code consigné dans le JSON du pipeline)', 'custom Python step (code recorded in the pipeline JSON)'); },
@@ -600,6 +612,7 @@ function addImage(name, w, ht, rgba, opt) {
   else if (opt.raw) { var sv = opt.satv || opt.maxv; for (i = 0; i < n; i++) if (opt.raw[i] >= sv) sat++; }
   else { for (i = 0; i < n; i++) if (data[i * 4] === 255 || data[i * 4 + 1] === 255 || data[i * 4 + 2] === 255) sat++; }
   state.images.push({ name: name, w: w, h: ht, rgba: data, canvas: c, meas: [], clicks: [], raw: opt.raw || null, maxv: opt.maxv || 255, satv: opt.satv || 0, bits: opt.bits || 8, kint: opt.raw ? (opt.maxv - (opt.minv || 0)) / 255 : 1, minv: opt.minv || 0, stack: opt.stack || null, plane: opt.stack ? { z: 0, t: 0, c: 0, proj: 'none' } : null, jpeg: !!opt.jpeg, satFrac: sat / n });
+  document.body.classList.remove('noimg'); $('#empty').style.display = 'none';
   X.missions.award('open'); selectImage(state.images.length - 1);
 }
 function selectImage(i) {
@@ -727,10 +740,11 @@ var CMP = {
     ['g', 'Écosystème'],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
     ['StarDist intégré (noyaux, modèles pré-entraînés)', [M, N, M, M, M, N, Y]],
-    ['Cellpose', [M, N, M, M, M, N, N]],
+    ['Cellpose (LUMEN : moteur intégré, modèle à fournir)', [M, N, M, M, M, N, M]],
+    ['Aller-retour QuPath (import et export GeoJSON)', [M, N, N, Y, M, N, Y]],
     ['Vos propres modèles (ONNX)', [M, N, M, M, Y, N, Y]],
     ['Piles Z/T/C, objets 3D séparés, suivi temporel', [Y, M, Y, N, Y, Y, Y]],
-    ['Rendu 3D du volume, lignages (divisions)', [Y, M, M, N, Y, M, N]]
+    ['Rendu 3D du volume, lignages (divisions)', [Y, M, M, N, Y, M, M]]
   ]
 };
 function cmpTable() {
@@ -744,7 +758,7 @@ function cmpTable() {
     tb.append(tr);
   });
   t.append(tb);
-  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. StarDist (modèles officiels 2D_versatile_fluo et 2D_versatile_he) donne les mêmes objets que la bibliothèque Python de référence ; le suivi temporel donne les mêmes liens que LapTrack sur un time-lapse HeLa réel. Pour les autres outils, 🟡 = via un plugin ou une extension à installer. Non couverts par LUMEN : Cellpose, rendu 3D, divisions cellulaires, catalogue de plugins.'));
+  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. StarDist (modèles officiels 2D_versatile_fluo et 2D_versatile_he) donne les mêmes objets que la bibliothèque Python de référence ; le suivi temporel donne les mêmes liens que LapTrack sur un time-lapse HeLa réel. Pour les autres outils, 🟡 = via un plugin ou une extension à installer. Cellpose : le réseau (ONNX) et la reconstruction des cellules tournent dans LUMEN, avec les mêmes masques que le code Cellpose d\'origine à flux identiques ; les poids pré-entraînés, sous licence non commerciale, ne sont pas fournis. 3D : projection tournante et divisions simples, sans rendu volumique ni arbre de lignage complet.'));
   return wrap;
 }
 function showCompare() { X.modal({ title: 'LUMEN face à l\'existant', body: cmpTable(), wide: true, actions: [{ label: 'Fermer', primary: true }] }); }
@@ -772,7 +786,7 @@ $('#engBadge').onclick = engineModal;
 /* ================= onglets, interactions ================= */
 function showTab(t) { $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
 $$('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
-function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
+function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
 $('#drop').onclick = openFiles; $('#bHeroOpen').onclick = openFiles; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
 ['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); }); });
 ['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
@@ -851,7 +865,7 @@ function endDrag() {
   drag = null; cv.style.cursor = state.tool === 'pan' ? 'grab' : 'crosshair';
 }
 cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
-cv.addEventListener('wheel', function (e) { if (!cur()) return; e.preventDefault(); var r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0016)); }, { passive: false });
+cv.addEventListener('wheel', function (e) { if (!cur()) return; if (window.innerWidth <= 1100 && !e.ctrlKey && !e.metaKey) return; /* fenêtre étroite : la molette fait défiler la page, Ctrl ou Cmd + molette pour zoomer */ e.preventDefault(); var r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0016)); }, { passive: false });
 window.addEventListener('keydown', function (e) {
   var t = e.target.tagName; if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
   var k = e.key.toLowerCase();
@@ -889,13 +903,13 @@ function shortcuts() {
   var t = h('table', {}); rows.forEach(function (r) { t.append(h('tr', {}, h('td', {}, h('span', { class: 'kbd' }, r[0])), h('td', { style: 'text-align:left' }, r[1]))); });
   X.modal({ title: 'Raccourcis clavier', body: t, actions: [{ label: 'Fermer', primary: true }] });
 }
-function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Décodeurs zstd : fzstd (MIT). StarDist : Schmidt, Weigert et al., MICCAI 2018 (BSD-3), modèles pré-entraînés officiels convertis en ONNX ; ONNX Runtime Web (MIT).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
+function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Décodeurs zstd : fzstd (MIT). StarDist : Schmidt, Weigert et al., MICCAI 2018 (BSD-3), modèles pré-entraînés officiels convertis en ONNX ; ONNX Runtime Web (MIT). Cellpose : Stringer et al., Nat. Methods 2021 (code BSD-3 ; poids non fournis).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
 X.menus([
   { label: 'Fichier', items: function () { return [
     { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
     { label: 'Copier les particules (TSV)', fn: function () { copyParticles('\t', 'TSV'); } }, { label: 'Copier les particules (CSV)', fn: function () { copyParticles(',', 'CSV'); } },
     { label: 'Copier les résultats du lot', fn: function () { if (state.batch) X.copy(toTable(state.batch, '\t')); else toast('Lancez d\'abord le lot'); } }, { sep: 1 },
-    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
+    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '📥 Importer des objets QuPath (GeoJSON)…', fn: pickGeoJSON }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
     { label: '📄 Rapport reproductible…', fn: function () { $('#bReport').click(); } }] ; } },
   { label: 'Édition', items: function () { return [
     { label: '↶ Annuler', key: 'Ctrl+Z', fn: function () { goHist(-1); }, disabled: function () { return hIdx <= 0; } }, { label: '↷ Rétablir', key: 'Ctrl+Y', fn: function () { goHist(1); }, disabled: function () { return hIdx >= hist.length - 1; } }, { sep: 1 },
@@ -907,7 +921,7 @@ X.menus([
     { label: '🎯 Calibrer l\'échelle', key: 'C', fn: function () { setTool('calib'); toast('Tracez un trait sur une longueur connue'); } }]; } },
   { label: 'Traiter', items: function () { var it = [{ head: 'Ajouter une étape' }]; Object.keys(OPS).forEach(function (k) { it.push({ label: OPS[k].name, fn: function () { P.steps.push(S(k)); renderSteps(); schedule(); } }); }); return it; } },
   { label: 'Analyser', items: function () { return [
-    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🛰️ Suivre les objets dans le temps', fn: trackObjects }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 StarDist (noyaux, modèle fourni)', fn: function () { loadPreset('stardist'); } }, { label: '🧠 Charger un autre modèle ONNX…', fn: pickOnnx }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
+    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🛰️ Suivre les objets dans le temps', fn: trackObjects }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 StarDist (noyaux, modèle fourni)', fn: function () { loadPreset('stardist'); } }, { label: '🧠 Cellpose (votre modèle ONNX)', fn: function () { P.steps = [S('channel'), S('cellpose'), S('analyze', { minArea: 15 })]; renderSteps(); schedule(); cellposeHelp(); } }, { label: '🧠 Charger un autre modèle ONNX…', fn: pickOnnx }, { label: '🧊 Vue 3D de la pile', fn: view3D }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
     { label: '🖱️ Compter à la main', key: 'N', fn: function () { setTool('count'); showTab('qc'); } }, { label: '🕶️ Mode aveugle', fn: function () { $('#chkBlind').checked = !state.blind; $('#chkBlind').onchange.call($('#chkBlind')); }, check: function () { return state.blind; } }, { sep: 1 },
     { label: '📏 Mesurer une distance', key: 'M', fn: function () { setTool('measure'); } }]; } },
   { label: 'Pipeline', items: function () { return [

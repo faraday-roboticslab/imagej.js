@@ -1,5 +1,13 @@
 # Changelog
 
+**Fork Faraday Lab, LUMEN v0.7**
+ - Correctif majeur : depuis la v0.5 l'image ne s'affichait plus dans le visualiseur principal (deux fonctions `draw` et `fit` de même nom) ; le build échoue désormais sur ce cas
+ - Fenêtre étroite : accueil en premier et plein écran, pipeline et résultats sous l'image ; molette = défilement, Ctrl ou Cmd + molette = zoom
+ - Cellpose : étape de pipeline avec modèle ONNX fourni par l'utilisateur, reconstruction des masques à partir des flux en JavaScript (mêmes masques que `cellpose.dynamics.compute_masks`, F1 0,99 à 1,00), script de conversion ; poids non distribués (données d'entraînement en CC-BY-NC)
+ - Aller-retour QuPath : import GeoJSON (détections, annotations, points), utilisation comme référence (F1) ou mesure dans les contours ; export d'annotations en plus des détections ; vérifié avec un vrai QuPath 0.6
+ - Suivi : détection simple des divisions (lignage.csv)
+ - Vue 3D : projection du maximum d'intensité, rotation à la souris
+
 **Fork Faraday Lab, LUMEN v0.6**
  - StarDist intégré : modèles pré-entraînés officiels 2D_versatile_fluo et 2D_versatile_he convertis en ONNX (`lumen/models/`), exécutés par ONNX Runtime Web servi localement (`lumen/ort/`), post-traitement (polygones étoilés, suppression des non-maxima) en JavaScript
  - Mêmes objets que la bibliothèque Python officielle (F1 à IoU 0,5 de 0,99 à 1,00 sur 8 images réelles) ; F1 moyen 0,82 contre 0,77 pour le pipeline classique sur 7 images annotées ; fonctionne aussi par tuiles sur lame entière (F1 0,77 sur 2 656 noyaux)

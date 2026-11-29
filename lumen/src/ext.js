@@ -65,7 +65,7 @@ function renderStack() {
   }
   slider('Profondeur Z', 'z', M.nz); slider('Temps T', 't', M.nt); slider('Canal C', 'c', M.nc);
   if (M.nz > 1) box.append(h('label', {}, 'Projection sur Z'), h('select', { onchange: function () { pl.proj = this.value; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }, [['none', 'Aucune (plan seul)'], ['max', 'Intensité maximale'], ['mean', 'Moyenne']].map(function (o) { return h('option', { value: o[0], selected: pl.proj === o[0] }, o[1]); })));
-  box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nt > 1 ? h('button', { class: 'sm', onclick: function () { trackObjects(); } }, '🛰️ Suivre dans le temps') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
+  box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nt > 1 ? h('button', { class: 'sm', onclick: function () { trackObjects(); } }, '🛰️ Suivre dans le temps') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: function () { view3D(); } }, '🧊 Vue 3D') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
   box.append(h('div', { class: 'tip' }, 'Origine des dimensions : ' + (M.source === 'ome' ? 'OME-TIFF' : M.source === 'imagej' ? 'ImageJ' : M.source === 'czi' ? 'Zeiss CZI' + (M.channels ? ' (canaux : ' + M.channels.join(', ') + ')' : '') : M.source === 'lif' ? 'Leica LIF' + (M.extraDims && M.extraDims.length ? ' (axe T = ' + M.extraDims.join(' × ') + ')' : '') : M.source === 'nd2' ? 'Nikon ND2 (boucles ' + (M.loops || '–') + ')' : /zarr/.test(M.source) ? 'OME-Zarr' : 'à déduire du fichier (toutes les pages traitées comme des plans Z)') + (M.pixel ? ' · 1 px = ' + (1 / M.pixel.ppu).toPrecision(4) + ' ' + M.pixel.unit : '') + (M.zstep ? ' · pas en Z : ' + M.zstep : '') + '.'));
 }
 function sparkline(vals, labels) {
@@ -99,7 +99,7 @@ async function stackCounts() {
 async function analyze3D() {
   var img = cur(); if (!img || !img.stack || img.stack.meta.nz < 2) return;
   var st = img.stack, M = st.meta, pl = img.plane || { z: 0, t: 0, c: 0 }, steps = P.steps.filter(function (s) { return s.op !== 'watershed' && s.op !== 'analyze'; });
-  if (!steps.some(function (s) { return s.op === 'threshold' && s.on !== false; }) && !steps.some(function (s) { return (s.op === 'onnx' || s.op === 'plugin' || s.op === 'stardist') && s.on !== false; })) { toast('Ajoutez une étape de seuillage (ou de segmentation)'); return; }
+  if (!steps.some(function (s) { return s.op === 'threshold' && s.on !== false; }) && !steps.some(function (s) { return (s.op === 'onnx' || s.op === 'plugin' || s.op === 'stardist' || s.op === 'cellpose') && s.on !== false; })) { toast('Ajoutez une étape de seuillage (ou de segmentation)'); return; }
   var masks = [], grays = [], tip = $('#batchTip'), z;
   for (z = 0; z < M.nz; z++) {
     tip.textContent = '3D : plan ' + (z + 1) + ' / ' + M.nz; await new Promise(function (r) { setTimeout(r, 5); });
@@ -134,6 +134,7 @@ async function addFiles(files) {
     try {
       var tiff = /\.tiff?$/i.test(f.name) || /\.ome\.tiff?$/i.test(f.name) || f.type === 'image/tiff';
       if (/\.onnx$/i.test(f.name)) { await loadOnnx(f); continue; }
+      if (/\.geojson$/i.test(f.name)) { await importGeoJSON(f); continue; }
       if (/\.(czi|lif|nd2)$/i.test(f.name)) { n += await openNative(f); continue; }
       if (/\.(svs|ndpi|scn|bif|qptiff)$/i.test(f.name) || (tiff && (f.size > 60e6))) { if (await maybeSlide(f)) continue; }
       if (/\.(oib|oif|lsm|vsi|mrxs|ims|lei|zvi)$/i.test(f.name)) { bioFormats(f.name); continue; }
@@ -219,6 +220,7 @@ async function exportPack() {
   files.push({ name: 'etiquettes.tif', data: IO.writeTiff([u16], w, ht, ropt) });
   files.push({ name: 'masque.tif', data: IO.writeTiff([m8], w, ht, ropt) });
   files.push({ name: 'qupath_objets.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px', img.kint, img.minv)) });
+  files.push({ name: 'qupath_annotations.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px', img.kint, img.minv, 'annotation')) });
   files.push({ name: 'fiji_rois.ijm', data: enc(IO.ijmRois(rings, rows, img.name)) });
   files.push({ name: 'fiji_pipeline.ijm', data: enc(IO.ijmPipeline(P.steps, pipeId(), P.scale)) });
   files.push({ name: 'lumen_pipeline.py', data: enc(IO.pyScript(P.steps, pipeId(), P.scale, window.LX_PYSRC)) });

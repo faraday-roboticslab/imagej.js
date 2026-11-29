@@ -238,7 +238,7 @@ IO.zip = function (files) {
 };
 
 /* ---------------- exports : QuPath, Fiji, CellProfiler, Python ---------------- */
-IO.geojson = function (rings, rows, name, ppu, unit, kint, minv) {
+IO.geojson = function (rings, rows, name, ppu, unit, kint, minv, otype) {
   kint = kint || 1; minv = minv || 0;
   var feats = [], k = ppu ? 1 / ppu : 1, u = ppu ? unit : 'px';
   rows.forEach(function (r) {
@@ -246,7 +246,7 @@ IO.geojson = function (rings, rows, name, ppu, unit, kint, minv) {
     var coords = polys.map(function (pl) { var rs = [pl.outer].concat(pl.holes); return rs.map(function (ring) { var c = ring.map(function (p) { return [p[0], p[1]]; }); c.push([ring[0][0], ring[0][1]]); return c; }); });
     var geom = coords.length === 1 ? { type: 'Polygon', coordinates: coords[0] } : { type: 'MultiPolygon', coordinates: coords };
     var ms = [['Area ' + u + '^2', r.area * k * k], ['Perimeter ' + u, r.perim * k], ['Circularity', r.circ], ['Major axis ' + u, r.major * k], ['Minor axis ' + u, r.minor * k], ['Mean intensity', r.mean * kint + minv]];
-    feats.push({ type: 'Feature', geometry: geom, properties: { objectType: 'detection', name: 'LUMEN ' + r.id, classification: { name: 'LUMEN', color: [255, 43, 214] }, measurements: ms.map(function (m) { return { name: m[0], value: +m[1].toFixed(6) }; }), isLocked: false } });
+    feats.push({ type: 'Feature', geometry: geom, properties: { objectType: otype || 'detection', name: 'LUMEN ' + r.id, classification: { name: 'LUMEN', color: [255, 43, 214] }, measurements: ms.map(function (m) { return { name: m[0], value: +m[1].toFixed(6) }; }), isLocked: false } });
   });
   return JSON.stringify({ type: 'FeatureCollection', features: feats });
 };

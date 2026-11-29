@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LUMEN · le labo d'analyse d'images dans votre navigateur</title>
+<link rel="artifact-thumbnail" href="thumb.png">
 <style>
 :root{--bg:#080c11;--panel:#0f161e;--panel2:#16202b;--panel3:#1c2835;--line:#233143;--text:#e8eef5;--mute:#8d9bae;--acc:#22d3ee;--acc2:#0e7490;--accglow:#22d3ee55;--mag:#ff2bd6;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--vp:#05080c;--shadow:0 10px 40px #000a;
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -88,6 +89,7 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 #empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;overflow:auto;
  background:radial-gradient(ellipse at 50% 20%,#22d3ee22,transparent 55%),radial-gradient(ellipse at 80% 90%,#ff2bd61a,transparent 50%)}
 #empty .lumi{width:84px;height:84px}
+#heroDrop{border:1.5px dashed var(--line);border-radius:12px;padding:10px 18px;color:var(--mute);font-size:12.5px}
 #empty h1{margin:0;font-size:30px;font-weight:800;letter-spacing:-.01em;background:linear-gradient(90deg,var(--acc),#a78bfa,var(--mag));-webkit-background-clip:text;background-clip:text;color:transparent}
 #empty p{margin:0;color:var(--mute);max-width:520px;font-size:14px}
 #empty .feats{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:620px}
@@ -165,12 +167,15 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
 .cmp .y{color:var(--ok);font-size:16px}.cmp .n{color:var(--bad);font-size:16px}.cmp .p{color:var(--warn);font-size:16px}
 .kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--mute)}
 @media (max-width:1100px){
- html,body{overflow:auto}#app{display:block;height:auto}main{height:70vh}aside{border:0;border-top:1px solid var(--line);overflow:visible}#right{display:block}.pane{display:none}.pane.on{display:block}
+ html,body{overflow:auto}#app{display:flex;flex-direction:column;height:auto;min-height:100%}#app>*{order:3}#app>header,#app>#top,#app>.top{order:0}main{order:1!important;height:72vh;min-height:420px}#left{order:2!important}#right{order:3!important;display:block}
+ aside{border:0;border-top:1px solid var(--line);overflow:visible}.pane{display:none}.pane.on{display:block}
+ body.noimg #left,body.noimg #right{display:none!important}body.noimg main{height:calc(100vh - 56px);min-height:520px}
+ body:not(.noimg) #drop{padding:8px;font-size:12px}body:not(.noimg) #drop span{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
+<body class="noimg">
 <svg width="0" height="0" style="position:absolute"><defs>
 <radialGradient id="lg" cx="35%" cy="30%"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#22d3ee"/><stop offset="1" stop-color="#0b4a5c"/></radialGradient>
 <symbol id="lumi" viewBox="0 0 48 48"><circle cx="24" cy="24" r="19" fill="url(#lg)"/><ellipse class="eye" cx="18" cy="22" rx="2.3" ry="2.7" fill="#04202a"/><ellipse class="eye" cx="30" cy="22" rx="2.3" ry="2.7" fill="#04202a"/><path d="M18.5 29.5q5.5 4.5 11 0" stroke="#04202a" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
@@ -246,7 +251,8 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <h1>Mesurez. Comptez. Reproduisez.</h1>
     <p>Le labo d'analyse d'images qui tient dans un onglet. Vos images restent sur votre machine, chaque étape est consignée, et le paragraphe « Méthodes » s'écrit tout seul.</p>
     <div class="row" style="justify-content:center"><button class="pri big" id="bHeroTour">✨ Visite guidée (2 min)</button><button class="big" id="bHeroDemo">🧫 Image de démo</button><button class="big" id="bHeroOpen">📂 Ouvrir mes images</button></div>
-    <div class="feats"><span class="chip">🧠 Moteur Python optionnel</span><span class="chip">🔬 TIFF 8/16/32 bits et piles</span><span class="chip">✅ 10 bonnes pratiques intégrées</span><span class="chip">🧩 Plugins et ONNX</span><span class="chip">📦 Export QuPath · Fiji · CellProfiler</span><span class="chip">🏆 Missions</span></div>
+    <div class="feats"><span class="chip">🧠 StarDist intégré</span><span class="chip">🔬 TIFF, CZI, LIF, ND2, lames entières</span><span class="chip">🛰️ 3D et suivi temporel</span><span class="chip">🐍 Moteur Python optionnel</span><span class="chip">✅ 10 bonnes pratiques intégrées</span><span class="chip">🧩 Plugins et ONNX</span><span class="chip">📦 Export QuPath · Fiji · CellProfiler</span><span class="chip">🏆 Missions</span></div>
+    <div id="heroDrop">⬇️ ou glissez-déposez vos images n'importe où sur cette page · 100 % local</div>
     <button class="ghost" id="bHeroCmp">Comment LUMEN se compare à Fiji, CellProfiler, QuPath… →</button>
    </div>
    <div id="busy">calcul…</div>
