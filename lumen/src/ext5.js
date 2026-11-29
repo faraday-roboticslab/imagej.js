@@ -113,6 +113,13 @@ function frapModal() {
   setTimeout(fill, 30);
 }
 
+/* série FRAP simulée : cellule, zone blanchie à l'image 7, récupération exponentielle (fraction mobile 0,72, t½ 1,98 s), blanchiment d'acquisition, bruit */
+function loadDemoFrap() {
+  var W = 96, H = 80, T = 60, dt = 0.5, tb = 6, k = 0.35, mob = 0.72, depth = 0.75, frames = [], seed = 20261129, rnd = function () { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }, gauss = function () { return Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(6.283185307 * rnd()); };
+  for (var t = 0; t < T; t++) { var raw = new Uint16Array(W * H); for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) { var cell = Math.pow((x - 48) / 36, 2) + Math.pow((y - 40) / 28, 2) < 1, spot = (x - 58) * (x - 58) + (y - 36) * (y - 36) < 64, lvl = cell ? 400 : 0; if (spot && t >= tb) lvl *= (1 - depth) + depth * mob * (1 - Math.exp(-k * (t - tb) * dt)); var v = 20 + lvl * Math.exp(-0.004 * t); raw[y * W + x] = Math.max(0, Math.round(v + Math.sqrt(v) * gauss())); } frames.push({ raw: raw, bits: 16 }); }
+  addFromTiff('demo_FRAP_simulee.tif', IO.formats.finish(W, H, frames, { nz: 1, nc: 1, nt: T, order: 'XYZCT', pixel: null, zstep: null, source: 'demo', finterval: dt }));
+  toast('Série FRAP simulée chargée (valeurs vraies : fraction mobile 72 %, t½ 1,98 s)'); setTimeout(frapOpen, 500);
+}
 /* ---- déconvolution 3D d'une pile ---- */
 function deconv3D() {
   var img = cur(); if (!img || !img.stack || img.stack.meta.nz < 2) { toast('Ouvrez une pile Z (au moins 2 plans)'); return; }
@@ -134,4 +141,4 @@ async function deconv3DRun(img, o) {
   addFromTiff(img.name.replace(/\.[^.]+$/, '') + '_deconv3D.tif', IO.formats.finish(w, hh, frames, { nz: nz, nc: 1, nt: 1, order: 'XYZCT', pixel: null, zstep: M.zstep || null, source: 'deconv' }));
   if (tip) tip.textContent = ''; toast('Déconvolution 3D terminée en ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s : nouvelle pile ouverte');
 }
-window.LX5 = { runScriptStep: runScriptStep, loadScript: loadScript, frapOpen: frapOpen, frap: function () { return FRAP; }, deconv3DRun: deconv3DRun, scriptOut: function () { return SCRIPT_OUT; }, rawDialog: rawDialog };
+window.LX5 = { loadDemoFrap: loadDemoFrap, runScriptStep: runScriptStep, loadScript: loadScript, frapOpen: frapOpen, frap: function () { return FRAP; }, deconv3DRun: deconv3DRun, scriptOut: function () { return SCRIPT_OUT; }, rawDialog: rawDialog };
