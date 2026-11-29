@@ -260,11 +260,13 @@ async function itkLoad() {
   var last = null;
   for (var i = 0; i < bases.length; i++) { try { var m = await import(bases[i][0]); m.setPipelinesBaseUrl(bases[i][1]); ITKX.mod = m; ITKX.base = bases[i][1]; return m; } catch (e) { last = e; } }
   X.errors.push({ t: new Date().toISOString(), ctx: 'ITK-Wasm', raw: String(last && last.stack || last) });
-  throw new Error('ce format est lu par le module ITK-Wasm, téléchargé à la première utilisation : vérifiez la connexion Internet puis réessayez, ou convertissez le fichier en TIFF');
+  throw new Error(itkMsg());
 }
+/* dans la page hébergée sur claude.ai, les décodeurs (fichiers .wasm.zst) ne peuvent être ni publiés avec la page ni téléchargés depuis le CDN */
+function itkMsg() { return window.LX_STANDALONE ? 'ce format est lu par le module ITK-Wasm, téléchargé à la première utilisation : vérifiez la connexion Internet puis réessayez, ou convertissez le fichier en TIFF' : 'ce format est lu par le module ITK-Wasm, que cette page hébergée ne peut pas charger : ouvrez le fichier avec la version du site de LUMEN, ou convertissez-le en TIFF ou en DICOM non compressé'; }
 async function itkOpen(f) {
   $('#stPos').textContent = L2('Lecture par ITK-Wasm…', 'Reading with ITK-Wasm…');
   /* décodage sur le fil principal : le Worker intégré au module (URL data:) ne peut pas télécharger les décodeurs depuis un hébergement sans en-têtes CORS */
-  try { var m = await itkLoad(), r = await m.readImage(f, { webWorker: false }), ext = (/\.([a-z0-9]+)(\.gz)?$/i.exec(f.name) || [0, ''])[1].toLowerCase(); if (r.webWorker) r.webWorker.terminate(); addFromTiff(f.name, IO.formats.fromItk(r.image, ext)); }
+  try { var m = await itkLoad(), r; try { r = await m.readImage(f, { webWorker: false }); } catch (er) { if (/Network Error|Failed to fetch|ERR_|status code/i.test(String(er && er.message))) { X.errors.push({ t: new Date().toISOString(), ctx: 'ITK-Wasm', raw: String(er && er.stack || er) }); ITKX.mod = null; throw new Error(itkMsg()); } throw er; } var ext = (/\.([a-z0-9]+)(\.gz)?$/i.exec(f.name) || [0, ''])[1].toLowerCase(); if (r.webWorker) r.webWorker.terminate(); addFromTiff(f.name, IO.formats.fromItk(r.image, ext)); }
   finally { $('#stPos').textContent = TR('Prêt'); }
 }

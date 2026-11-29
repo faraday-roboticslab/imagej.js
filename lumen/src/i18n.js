@@ -884,6 +884,7 @@ window.LX_EN = {
 "canaux en vert et magenta": "channels in green and magenta",
 "ce fichier ZIP ne contient pas de projet LUMEN (projet.json absent)": "this ZIP file does not contain a LUMEN project (projet.json missing)",
 "ce fichier n'est pas un TP LUMEN": "this file is not a LUMEN assignment",
+"ce format est lu par le module ITK-Wasm, que cette page hébergée ne peut pas charger : ouvrez le fichier avec la version du site de LUMEN, ou convertissez-le en TIFF ou en DICOM non compressé": "this format is read by the ITK-Wasm module, which this hosted page cannot load: open the file with the LUMEN site version, or convert it to TIFF or uncompressed DICOM",
 "ce format est lu par le module ITK-Wasm, téléchargé à la première utilisation : vérifiez la connexion Internet puis réessayez, ou convertissez le fichier en TIFF": "this format is read by the ITK-Wasm module, downloaded on first use: check the Internet connection then try again, or convert the file to TIFF",
 "ce pipeline contient du code : importez-le par Pipeline > Importer un pipeline pour le vérifier d'abord": "this pipeline contains code: import it through Pipeline > Import a pipeline to check it first",
 "cellprofiler_objets.csv : mêmes objets avec les noms de colonnes de CellProfiler (AreaShape_*, Intensity_*) pour fusion dans vos tableaux.": "cellprofiler_objets.csv: same objects with CellProfiler column names (AreaShape_*, Intensity_*) to merge into your tables.",

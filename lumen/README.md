@@ -52,7 +52,7 @@ python3 fixtures/make_itk_refs.py && node testitk.mjs && python3 e2e20.py   # fo
 node testdv.js
 ```
 
-Non vérifié en v1.2 : le chargement du moteur Python (Jython) et l'enregistrement automatique dans la page hébergée sur claude.ai ; le module ITK-Wasm depuis le vrai CDN jsDelivr (simulé à partir du paquet npm) ; les lecteurs de formats sans fichier d'essai (non branchés). L'apprentissage du classifieur, la déconvolution 3D et FRAP tournent encore sur le fil principal. Les copies dans le presse-papiers (TSV, CSV) ne portent pas de ligne de traçabilité : elle est dans les fichiers exportés.
+Dans la page hébergée sur claude.ai, les formats lus par ITK-Wasm ne sont pas disponibles (les décodeurs `.wasm.zst` ne peuvent pas y être publiés) : un message le dit et renvoie vers la version du site. Non vérifié en v1.2 : le chargement du moteur Python (Jython) et l'enregistrement automatique dans la page hébergée sur claude.ai ; le module ITK-Wasm depuis le vrai CDN jsDelivr (simulé à partir du paquet npm) ; les lecteurs de formats sans fichier d'essai (non branchés). L'apprentissage du classifieur, la déconvolution 3D et FRAP tournent encore sur le fil principal. Les copies dans le presse-papiers (TSV, CSV) ne portent pas de ligne de traçabilité : elle est dans les fichiers exportés.
 
 Briques évaluées et non intégrées : MobileSAM et InstanSeg (licences du code et des poids compatibles, mais conversion ONNX et validation impossibles sans PyTorch dans l'environnement de test), micro-sam (modèles affinés sur des données à usage non commercial), Viv (dépend de deck.gl et d'un outil d'assemblage : remplacé par la vue composite native), OpenSlide (LGPL, hors périmètre).
 
