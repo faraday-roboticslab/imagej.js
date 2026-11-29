@@ -193,3 +193,65 @@ async function openZarrSmart(url, level) {
 }
 function openSlideFile() { var inp = h('input', { type: 'file', accept: '.svs,.tif,.tiff,.ndpi,.scn,.qptiff,.btf', style: 'display:none', onchange: async function () { var f = this.files[0]; inp.remove(); if (!f) return; try { await openSlide(await WSI.openTiff(f), f.name); } catch (e) { toast('Lame illisible : ' + e.message); } } }); document.body.append(inp); inp.click(); }
 window.LX3 = { exportPack: exportPack, openUrl: openUrl, openSlide: openSlide, closeSlide: closeSlide, zoomBy: zoomBy, fit: fit, slideCount: slideCount, extractView: extractView, openZarrSmart: openZarrSmart, slideExport: slideExport, openSlideFile: openSlideFile, WSI: WSI, FMT: FMT, vw: function () { return VW; } };
+
+/* ================= suivi d'objets dans le temps ================= */
+var TRK = null;
+async function trackObjects() {
+  var img = cur(); if (!img || !img.stack || img.stack.meta.nt < 2) { toast('Ouvrez une série temporelle (pile avec T > 1)'); return; }
+  if (!P.steps.some(function (s) { return s.op === 'analyze' && s.on !== false; })) { toast('Ajoutez une étape d\'analyse de particules'); return; }
+  var M = img.stack.meta, pl = img.plane || { z: 0, t: 0, c: 0, proj: 'none' }, frames = [], tip = $('#batchTip'), eds = [];
+  for (var t = 0; t < M.nt; t++) {
+    tip.textContent = 'Suivi : détection image ' + (t + 1) + ' / ' + M.nt; await new Promise(function (r) { setTimeout(r, 5); });
+    var pd = planeData(img, pl.z, t, pl.c, pl.proj), ti = Object.assign({}, img, { raw: pd.raw, rgba: pd.rgba }), r = await execute(ti, P);
+    frames.push(r.particles ? r.particles.rows.map(function (p) { var c = calRow(p, img.kint, img.minv); eds.push(p.ed); return { x: p.x, y: p.y, area: c.area, mean: c.mean }; }) : []);
+  }
+  eds.sort(function (a, b) { return a - b; }); var med = eds.length ? eds[eds.length >> 1] : 10;
+  TRK = { img: img, M: M, pl: pl, frames: frames, maxDist: Math.max(5, Math.round(med)), maxGap: 1, minLen: 3, dt: 1, tcur: pl.t || 0, pipe: pipeId() };
+  tip.textContent = frames.reduce(function (a, f) { return a + f.length; }, 0) + ' détections sur ' + M.nt + ' images (pipeline #' + TRK.pipe + ').';
+  trackCompute(); trackModal();
+}
+function trackCompute() {
+  var k = P.scale ? 1 / P.scale.ppu : 1, R = C.track(TRK.frames, { maxDist: TRK.maxDist, maxGap: TRK.maxGap });
+  TRK.all = R.tracks; TRK.tracks = R.tracks.filter(function (tr) { return tr.pts.length >= TRK.minLen; }); TRK.stats = TRK.tracks.map(function (tr) { return C.trackStats(tr, k, TRK.dt); });
+}
+function trackColor(id) { return 'hsl(' + (id * 47) % 360 + ',95%,62%)'; }
+function trackDraw(cv) {
+  var T = TRK, img = T.img, pd = planeData(img, T.pl.z, T.tcur, T.pl.c, T.pl.proj), g = cv.getContext('2d'); cv.width = img.w; cv.height = img.h;
+  g.putImageData(new ImageData(new Uint8ClampedArray(pd.rgba), img.w, img.h), 0, 0); g.lineWidth = Math.max(1.5, img.w / 500); g.lineJoin = 'round';
+  T.tracks.forEach(function (tr) {
+    var pts = tr.pts.filter(function (p) { return p.t <= T.tcur; }); if (!pts.length || tr.pts[tr.pts.length - 1].t < T.tcur - 0) { if (!pts.length || pts[pts.length - 1].t < T.tcur - T.maxGap) return; }
+    g.strokeStyle = g.fillStyle = trackColor(tr.id); g.beginPath(); pts.forEach(function (p, i) { if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }); g.stroke();
+    var l = pts[pts.length - 1]; g.beginPath(); g.arc(l.x, l.y, Math.max(2.5, img.w / 300), 0, 6.3); g.fill();
+  });
+}
+function trackModal() {
+  var T = TRK, u = P.scale ? P.scale.unit : 'px', cv = h('canvas', { style: 'width:100%;border:1px solid var(--line);border-radius:8px;background:#000' }), sum = h('div', {}), tbWrap = h('div', { style: 'max-height:220px;overflow:auto;margin-top:8px' });
+  var tl = h('span', { class: 'v' }, (T.tcur + 1) + ' / ' + T.M.nt), ts = h('input', { type: 'range', min: 0, max: T.M.nt - 1, step: 1, value: T.tcur, style: 'flex:1', oninput: function () { T.tcur = +this.value; tl.textContent = (T.tcur + 1) + ' / ' + T.M.nt; trackDraw(cv); } });
+  function num(lbl, key, min, max, step) { var i = h('input', { type: 'number', min: min, max: max, step: step, value: T[key], style: 'width:80px', onchange: function () { T[key] = Math.max(min, Math.min(max, parseFloat(this.value) || min)); this.value = T[key]; trackCompute(); refreshT(); } }); return h('label', { style: 'display:flex;flex-direction:column;gap:3px;font-size:12px' }, lbl, i); }
+  function refreshT() {
+    var S = T.stats, n = S.length, full = S.filter(function (s) { return s.n === T.M.nt; }).length, ms = n ? S.reduce(function (a, s) { return a + s.speed; }, 0) / n : 0, md = n ? S.reduce(function (a, s) { return a + s.straight; }, 0) / n : 0;
+    sum.innerHTML = ''; sum.append(h('p', {}, h('b', {}, n + ' trajectoires'), ' d\'au moins ' + T.minLen + ' images (' + T.all.length + ' au total, ' + full + ' présentes du début à la fin). Vitesse moyenne ' + ms.toFixed(2) + ' ' + u + ' par ' + (T.dt === 1 ? 'image' : 'unité de temps') + ', rectitude moyenne ' + md.toFixed(2) + '.'));
+    var tb = h('table', {}, h('thead', {}, h('tr', {}, ['Piste', 'Images', 'Début', 'Fin', 'Chemin (' + u + ')', 'Déplacement net (' + u + ')', 'Vitesse', 'Rectitude'].map(function (x) { return h('th', {}, x); })))), body = h('tbody', {});
+    S.slice(0, 400).forEach(function (s) { body.append(h('tr', {}, [s.id, s.n, s.t0 + 1, s.t1 + 1, s.path.toFixed(1), s.net.toFixed(1), s.speed.toFixed(2), s.straight.toFixed(2)].map(function (x, i) { return h('td', i === 0 ? { style: 'color:' + trackColor(s.id) + ';font-weight:700' } : {}, String(x)); }))); });
+    tb.append(body); tbWrap.innerHTML = ''; tbWrap.append(tb); trackDraw(cv);
+  }
+  X.modal({ title: '🛰️ Suivi d\'objets · ' + T.M.nt + ' images', wide: true, body: h('div', {},
+    h('p', { class: 'tip' }, 'Chaque image est segmentée par le pipeline #' + T.pipe + ', puis les objets sont reliés d\'une image à la suivante par affectation optimale (plus petite somme des carrés des distances, comme LapTrack / TrackMate LAP). Divisions et fusions non gérées.'),
+    h('div', { class: 'row', style: 'gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px' }, num('Déplacement max. (px)', 'maxDist', 1, 500, 1), num('Images manquantes tolérées', 'maxGap', 0, 5, 1), num('Longueur min. (images)', 'minLen', 1, 1000, 1), num('Intervalle entre images', 'dt', 0.001, 1e6, 0.001)),
+    cv, h('div', { class: 'row', style: 'gap:10px;align-items:center;margin-top:6px' }, h('span', {}, 'Image'), ts, tl), sum, tbWrap),
+    actions: [{ label: '📦 Exporter (ZIP)', primary: true, fn: function () { trackExport(); return false; } }, { label: 'Fermer' }] });
+  refreshT();
+}
+function trackTables() {
+  var T = TRK, k = P.scale ? 1 / P.scale.ppu : 1, u = P.scale ? P.scale.unit : 'px';
+  var spots = 'piste;image;x_px;y_px;x_' + u + ';y_' + u + ';aire;intensite_moyenne\n' + T.tracks.map(function (tr) { return tr.pts.map(function (p) { var d = T.frames[p.t][p.i]; return [tr.id, p.t + 1, p.x.toFixed(2), p.y.toFixed(2), (p.x * k).toFixed(3), (p.y * k).toFixed(3), d.area.toFixed(3), d.mean.toFixed(3)].join(';'); }).join('\n'); }).join('\n');
+  var tracks = 'piste;images;debut;fin;duree;chemin_' + u + ';deplacement_net_' + u + ';vitesse;rectitude\n' + T.stats.map(function (s) { return [s.id, s.n, s.t0 + 1, s.t1 + 1, s.duration, s.path.toFixed(3), s.net.toFixed(3), s.speed.toFixed(4), s.straight.toFixed(4)].join(';'); }).join('\n');
+  var napari = 'track_id,t,y,x\n' + T.tracks.map(function (tr) { return tr.pts.map(function (p) { return [tr.id, p.t, p.y.toFixed(2), p.x.toFixed(2)].join(','); }).join('\n'); }).join('\n');
+  return { spots: spots, tracks: tracks, napari: napari };
+}
+async function trackExport() {
+  var T = TRK, tb = trackTables(), base = T.img.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_');
+  var readme = 'LUMEN v' + C.VERSION + ' · suivi d\'objets\nImage : ' + T.img.name + ' (' + T.M.nt + ' images)\nPipeline de détection : #' + T.pipe + '\nLiaison : affectation optimale image par image, déplacement max. ' + T.maxDist + ' px, ' + T.maxGap + ' image(s) manquante(s) tolérée(s), longueur min. ' + T.minLen + '\nDivisions et fusions non gérées.\n\npistes_points.csv : une ligne par objet et par image\npistes_resume.csv : une ligne par trajectoire\nnapari_tracks.csv : colonnes track_id,t,y,x (viewer.add_tracks(numpy.loadtxt("napari_tracks.csv", delimiter=",", skiprows=1)))\n';
+  await X.save(base + '_suivi_lumen.zip', IO.zip([{ name: 'LISEZ-MOI.txt', data: readme }, { name: 'pistes_points.csv', data: tb.spots }, { name: 'pistes_resume.csv', data: tb.tracks }, { name: 'napari_tracks.csv', data: tb.napari }, { name: 'pipeline.json', data: pipeJSON() }]));
+}
+window.LX3.trackObjects = trackObjects; window.LX3.trk = function () { return TRK; }; window.LX3.trackTables = trackTables; window.LX3.analyze3D = analyze3D;

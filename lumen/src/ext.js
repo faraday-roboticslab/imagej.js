@@ -65,7 +65,7 @@ function renderStack() {
   }
   slider('Profondeur Z', 'z', M.nz); slider('Temps T', 't', M.nt); slider('Canal C', 'c', M.nc);
   if (M.nz > 1) box.append(h('label', {}, 'Projection sur Z'), h('select', { onchange: function () { pl.proj = this.value; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }, [['none', 'Aucune (plan seul)'], ['max', 'Intensité maximale'], ['mean', 'Moyenne']].map(function (o) { return h('option', { value: o[0], selected: pl.proj === o[0] }, o[1]); })));
-  box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
+  box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nt > 1 ? h('button', { class: 'sm', onclick: function () { trackObjects(); } }, '🛰️ Suivre dans le temps') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
   box.append(h('div', { class: 'tip' }, 'Origine des dimensions : ' + (M.source === 'ome' ? 'OME-TIFF' : M.source === 'imagej' ? 'ImageJ' : M.source === 'czi' ? 'Zeiss CZI' + (M.channels ? ' (canaux : ' + M.channels.join(', ') + ')' : '') : M.source === 'lif' ? 'Leica LIF' + (M.extraDims && M.extraDims.length ? ' (axe T = ' + M.extraDims.join(' × ') + ')' : '') : M.source === 'nd2' ? 'Nikon ND2 (boucles ' + (M.loops || '–') + ')' : /zarr/.test(M.source) ? 'OME-Zarr' : 'à déduire du fichier (toutes les pages traitées comme des plans Z)') + (M.pixel ? ' · 1 px = ' + (1 / M.pixel.ppu).toPrecision(4) + ' ' + M.pixel.unit : '') + (M.zstep ? ' · pas en Z : ' + M.zstep : '') + '.'));
 }
 function sparkline(vals, labels) {
@@ -99,7 +99,7 @@ async function stackCounts() {
 async function analyze3D() {
   var img = cur(); if (!img || !img.stack || img.stack.meta.nz < 2) return;
   var st = img.stack, M = st.meta, pl = img.plane || { z: 0, t: 0, c: 0 }, steps = P.steps.filter(function (s) { return s.op !== 'watershed' && s.op !== 'analyze'; });
-  if (!steps.some(function (s) { return s.op === 'threshold' && s.on !== false; }) && !steps.some(function (s) { return (s.op === 'onnx' || s.op === 'plugin') && s.on !== false; })) { toast('Ajoutez une étape de seuillage (ou de segmentation)'); return; }
+  if (!steps.some(function (s) { return s.op === 'threshold' && s.on !== false; }) && !steps.some(function (s) { return (s.op === 'onnx' || s.op === 'plugin' || s.op === 'stardist') && s.on !== false; })) { toast('Ajoutez une étape de seuillage (ou de segmentation)'); return; }
   var masks = [], grays = [], tip = $('#batchTip'), z;
   for (z = 0; z < M.nz; z++) {
     tip.textContent = '3D : plan ' + (z + 1) + ' / ' + M.nz; await new Promise(function (r) { setTimeout(r, 5); });
@@ -107,9 +107,11 @@ async function analyze3D() {
     if (!r.mask) { toast('Le pipeline ne produit pas de masque'); return; }
     masks.push(Uint8Array.from(r.mask)); grays.push(ti.raw ? C.fromRaw(ti.raw, ti.maxv, ti.minv || 0) : C.toChannel(ti.rgba, img.w, img.h, 'gray'));
   }
-  function run(full, minVox) { var L = C.label3d(masks, img.w, img.h, full), A = C.analyze3d(L, img.w, img.h, M.nz, function (zz) { return grays[zz]; }, { minVox: minVox, excludeEdges: false }); return { L: L, A: A, full: full }; }
+  var zr = M.zstep && P.scale ? Math.max(0.2, M.zstep * P.scale.ppu) : 1;
+  function run(full, minVox, split, sep) { var L = split ? C.watershed3d(masks, img.w, img.h, zr, sep || 4) : C.label3d(masks, img.w, img.h, full), A = C.analyze3d(L, img.w, img.h, M.nz, function (zz) { return grays[zz]; }, { minVox: minVox, excludeEdges: false }); return { L: L, A: A, full: full, split: !!split, sep: sep || 4, zr: zr }; }
   var minVox = Math.max(8, Math.round(((P.steps.filter(function (s) { return s.op === 'analyze'; })[0] || {}).minArea || 30) / 2));
   var out = run(true, minVox); state.stack3d = { out: out, w: img.w, h: img.h, nz: M.nz, name: img.name, t: pl.t, c: pl.c };
+  state.stack3d.rerun = function (split, sep) { var o2 = run(true, minVox, split, sep); state.stack3d.out = o2; tip.textContent = o2.A.rows.length + ' objets 3D (pipeline #' + pipeId() + ').'; show3D(img, M, o2, minVox); };
   tip.textContent = out.A.rows.length + ' objets 3D (pipeline #' + pipeId() + ').';
   show3D(img, M, out, minVox);
 }
@@ -119,7 +121,8 @@ function show3D(img, M, out, minVox) {
   var csv = ['id', 'x_' + u, 'y_' + u, 'z_plan', 'voxels', 'volume_' + vu, 'etendue_z_plans', 'diam_eq_vox', 'intensite_moy'].join(';') + '\n' + rows.map(function (r) { return [r.id, (r.x * px).toFixed(3), (r.y * px).toFixed(3), (r.z + 1).toFixed(2), r.vox, vol(r).toFixed(3), r.dz, r.ed.toFixed(2), (r.mean * ki + mn).toFixed(2)].join(';'); }).join('\n');
   var tb = h('table', {}, h('thead', {}, h('tr', {}, ['ID', 'X (' + u + ')', 'Y (' + u + ')', 'Z (plan)', 'Voxels', 'Volume (' + vu + ')', 'Étendue Z'].map(function (x) { return h('th', {}, x); }))));
   var body = h('tbody', {}); rows.slice(0, 300).forEach(function (r) { body.append(h('tr', {}, [r.id, (r.x * px).toFixed(1), (r.y * px).toFixed(1), (r.z + 1).toFixed(1), r.vox, vol(r).toFixed(1), r.dz].map(function (x) { return h('td', {}, String(x)); }))); }); tb.append(body);
-  X.modal({ title: 'Analyse 3D · ' + rows.length + ' objets', wide: true, body: h('div', {}, h('p', {}, 'Composantes connexes en 3D (' + (out.full ? '26' : '6') + ' voisins), objets de moins de ' + minVox + ' voxels ignorés, pipeline 2D appliqué plan par plan sans watershed.' + (zs ? '' : ' Pas en Z inconnu : volumes exprimés en voxels.')), h('div', { style: 'max-height:300px;overflow:auto' }, tb)),
+  X.modal({ title: 'Analyse 3D · ' + rows.length + ' objets', wide: true, body: h('div', {}, h('p', {}, (out.split ? 'Objets collés séparés par watershed 3D sur carte de distance (distance minimale entre centres : ' + out.sep + ' px, rapport Z / XY : ' + out.zr.toFixed(2) + ')' : 'Composantes connexes en 3D (' + (out.full ? '26' : '6') + ' voisins)') + ', objets de moins de ' + minVox + ' voxels ignorés, pipeline 2D appliqué plan par plan sans watershed 2D.' + (zs ? '' : ' Pas en Z inconnu : volumes exprimés en voxels.')),
+    (function () { var sv = h('span', { class: 'v' }, String(out.sep)), rg = h('input', { type: 'range', min: 2, max: 12, step: 1, value: out.sep, oninput: function () { sv.textContent = this.value; } }); return h('div', { class: 'row', style: 'margin:6px 0 10px;align-items:center;gap:10px' }, h('button', { class: 'sm' + (out.split ? '' : ' pri'), onclick: function () { state.stack3d.rerun(!out.split || +rg.value !== out.sep, +rg.value); } }, out.split ? '↻ Recalculer / annuler la séparation' : '✂️ Séparer les objets collés (3D)'), h('span', {}, 'Distance min. entre centres'), rg, sv, h('span', {}, 'px')); })(), h('div', { style: 'max-height:300px;overflow:auto' }, tb)),
     actions: [{ label: 'Copier en CSV', primary: true, fn: function () { X.copy(csv, 'Objets 3D'); return false; } }, { label: 'Fermer' }] });
 }
 

@@ -11,6 +11,8 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 | Lames entières | SVS (JPEG RVB Aperio), TIFF pyramidal, OME-TIFF SubIFD, OME-Zarr multiéchelle : visionneuse tuilée, extraction de la vue, comptage sur toute la lame, export CSV + GeoJSON QuPath |
 | 3D et temps | navigation Z/T/C, projections, comptage par plan, objets 3D par composantes connexes (6 ou 26 voisins) |
 | Calcul | moteur JavaScript instantané ou Python (NumPy, SciPy, scikit-image via Pyodide), résultats voisins |
+| Apprentissage profond | StarDist intégré (noyaux en fluorescence et H&E, modèles officiels), mêmes résultats que la bibliothèque Python ; vos propres modèles ONNX |
+| 3D et temps (v0.6) | séparation 3D des objets collés (watershed sur distance 3D anisotrope), suivi d'objets dans le temps (LAP, fermeture de trous, export napari) |
 | Extensibilité | plugins JavaScript (Worker isolé), étape Python personnalisée, segmentation par modèle ONNX local |
 | Interopérabilité | pack ZIP : GeoJSON (QuPath), macros ROI et pipeline (Fiji), CSV CellProfiler, étiquettes TIFF (napari), script Python autonome |
 | Partage | `?pipeline=<lz>` et `?open=<url>` (image ou `.zarr`), macro ImageJ installée dans ImageJ.JS par `?install-macro=` |
@@ -47,7 +49,23 @@ Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX,
 | Pack exporté rejoué dans ImageJ et QuPath 0.6 | 44 / 44 objets, aires identiques, intensité 16 bits identique (écart 2e-6) |
 | Hôte imjoy-core 0.14 | viewImage, setPipeline, run, getResults, getLabels, getImage, ndarray : OK |
 
+## Validation (v0.6)
+| Contrôle | Résultat |
+|---|---|
+| StarDist LUMEN vs bibliothèque Python officielle, 8 images réelles (dont H&E) | mêmes objets : F1 (IoU 0,5) de 0,99 à 1,00, ex. 118 / 118 et 183 / 183 |
+| StarDist vs annotation manuelle, 7 images de noyaux | F1 moyen 0,82 (Python officiel : 0,82 ; pipeline classique : 0,77) |
+| StarDist sur lame entière, 2 656 noyaux annotés | F1 0,77 (pipeline classique : 0,65) |
+| Suivi temporel vs LapTrack, HeLa réel 20 images, 3 271 détections | 3 049 liens sur 3 049 identiques, 222 pistes des deux côtés |
+| Distance 3D anisotrope vs SciPy | écart nul |
+| Watershed 3D vs annotation (pile réelle, 51 noyaux) | F1 (IoU 0,3) 0,20 sans séparation, 0,87 avec |
+
+Reproduire : `python3 fixtures/make_stardist_refs.py && node teststardist.js && node test3dws.js`, `python3 fixtures/make_track_refs.py && node testtrack.js`, puis `sh serve.sh` et `e2e12.py`, `e2e13.py`, `e2e14.py`. Les modèles sont régénérés par `fixtures/convert_stardist_onnx.py`.
+
 ## Limites connues
+- Cellpose n'est pas intégré (poids non redistribués ici, post-traitement par flux non écrit).
+- StarDist 3D non intégré : en 3D, la segmentation reste plan par plan puis assemblage et watershed 3D.
+- Suivi : pas de divisions ni de fusions, pas de lignage.
+- Pas de rendu 3D du volume.
 - CZI compressé en JPEG-XR et ND2 ancien (JPEG 2000) : conversion Bio-Formats nécessaire (message explicite).
 - SVS en JPEG 2000 (Aperio 33003/33005), MRXS, VSI : non lus, conversion en TIFF pyramidal.
 - Le comptage sur lame applique le pipeline par tuiles de 1024 px : les objets plus grands que la marge de 64 px peuvent être coupés.

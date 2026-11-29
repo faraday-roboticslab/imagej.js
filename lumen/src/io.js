@@ -285,12 +285,14 @@ IO.ijmPipeline = function (steps, pid, scale) {
         else L.push('setAutoThreshold("' + mm[s.method] + (s.objects === 'bright' ? ' dark' : '') + '");');
         L.push('setOption("BlackBackground", true); run("Convert to Mask");'); thrDone = true; break;
       case 'morph': { var cmd = { open: 'Open', close: 'Close', erode: 'Erode', dilate: 'Dilate' }[s.mode]; for (var q = 0; q < s.n; q++) L.push('run("' + cmd + '");'); break; }
+      case 'stardist': L.push('run("Command From Macro", "command=[de.csbdresden.stardist.StarDist2D], args=[\'input\':\'" + getTitle() + "\', \'modelChoice\':\'' + (s.kind === 'he' ? 'Versatile (H&E nuclei)' : 'Versatile (fluorescent nuclei)') + '\', \'normalizeInput\':\'true\', \'percentileBottom\':\'1.0\', \'percentileTop\':\'99.8\', \'probThresh\':\'' + (s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692478 : 0.479071)) + '\', \'nmsThresh\':\'' + s.nms + '\', \'outputType\':\'Both\', \'nTiles\':\'1\'], process=[false]"); // plugin StarDist de Fiji (site de mise à jour CSBDeep + StarDist), même modèle'); thrDone = true; break;
       case 'fill': L.push('run("Fill Holes");'); break;
       case 'watershed': L.push('run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;
       case 'analyze': minA = s.minArea; maxA = s.maxArea ? s.maxArea : 'Infinity'; circ = s.minCirc; edges = s.edges; break;
     }
   });
   if (!thrDone) L.push('// pas de seuillage dans ce pipeline');
+  if (steps.some(function (s) { return s.op === 'stardist' && s.on !== false; })) { L.push('// StarDist renvoie une image d\'étiquettes et remplit le gestionnaire de ROI : mesurez avec roiManager("Measure");'); return L.join('\n'); }
   L.push('run("Analyze Particles...", "size=' + minA + '-' + maxA + ' pixel circularity=' + (+circ).toFixed(2) + '-1.00 show=[Count Masks] display clear ' + (edges ? 'exclude ' : '') + 'summarize add");');
   return L.join('\n');
 };

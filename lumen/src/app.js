@@ -33,6 +33,10 @@ var OPS = {
 var PRESET_ONNX_NORM = [['percentile', 'Percentiles 1-99,8 % (usuel)'], ['minmax', 'Min-max'], ['none', 'Aucune (÷255)']];
 OPS.plugin = { name: 'Plugin JavaScript', cat: 'plug', defs: { pid: '', src: '', hash: '', params: {} }, ui: [], custom: function (st, card) { pluginUI(st, card); },
   fields: [{ k: 'pid', t: 'str', max: 64 }, { k: 'src', t: 'str', max: 200000 }, { k: 'hash', t: 'str', max: 16 }, { k: 'params', t: 'obj' }], code: true };
+OPS.stardist = { name: 'StarDist (noyaux, IA)', cat: 'plug', defs: { kind: 'fluo', prob: 0, nms: 0.3 }, ui: [
+  { k: 'kind', t: 'sel', l: 'Modèle pré-entraîné', o: [['fluo', 'Fluorescence (DAPI, Hoechst…)'], ['he', 'Histologie H&E (couleur)']] },
+  { k: 'prob', t: 'rng', l: 'Seuil de probabilité (0 = valeur du modèle)', min: 0, max: 0.95, step: 0.01, u: '' },
+  { k: 'nms', t: 'rng', l: 'Recouvrement toléré', min: 0.05, max: 0.8, step: 0.05, u: '' }] };
 OPS.onnx = { name: 'Segmentation IA (ONNX)', cat: 'plug', defs: { model: '', sha: '', norm: 'percentile', ch: '1', layout: 'nchw', tile: '0', mult: 32, outCh: 0, act: 'auto', prob: 0.5 }, custom: function (st, card) { onnxUI(st, card); }, ui: [
   { k: 'norm', t: 'sel', l: 'Normalisation', o: PRESET_ONNX_NORM },
   { k: 'ch', t: 'sel', l: 'Canaux d\'entrée', o: [['1', '1 (niveaux de gris)'], ['3', '3 (gris répété)']] },
@@ -46,6 +50,8 @@ OPS.pycode = { name: 'Étape Python (code)', cat: 'plug', defs: { code: '' }, ui
 function S(op, over) { return Object.assign({ op: op, on: true }, JSON.parse(JSON.stringify(OPS[op].defs)), over || {}); }
 var PRESETS = {
   nuclei: function () { return [S('channel'), S('background'), S('blur'), S('threshold'), S('fill'), S('watershed'), S('analyze')]; },
+  stardist: function () { return [S('channel'), S('stardist'), S('analyze', { minArea: 10 })]; },
+  stardist_he: function () { return [S('channel'), S('stardist', { kind: 'he' }), S('analyze', { minArea: 10 })]; },
   dark: function () { return [S('channel'), S('blur'), S('threshold', { objects: 'dark' }), S('analyze', { minArea: 20 })]; },
   uneven: function () { return [S('channel'), S('blur'), S('threshold', { method: 'adaptive', radius: 25, offset: 6 }), S('morph'), S('fill'), S('watershed'), S('analyze')]; },
   empty: function () { return []; }
@@ -98,6 +104,12 @@ async function runJS(img, pl) {
         } catch (e2) { warn.push('Étape ' + (i + 1) + ' : ' + e2.message); info[i] = { text: 'erreur' }; }
         break;
       }
+      case 'stardist':
+        try {
+          var sdSrc = st.kind === 'he' ? { rgba: img.raw ? null : img.rgba } : { gray: gray }, sd = await ONX.stardist(sdSrc, w, ht, st, function (m) { var e = document.getElementById('stPos'); if (e) e.textContent = m; });
+          var e0 = document.getElementById('stPos'); if (e0 && /StarDist|réseau/.test(e0.textContent)) e0.textContent = 'Prêt'; mask = C.labelsToMask(sd.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: sd.n + ' noyaux détectés' };
+        } catch (e4) { warn.push('Étape ' + (i + 1) + ' : ' + e4.message); info[i] = { text: 'erreur' }; }
+        break;
       case 'onnx':
         try {
           var op = Object.assign({}, st, { ch: +st.ch, tile: +st.tile, mult: +st.mult, outCh: +st.outCh });
@@ -119,7 +131,7 @@ async function runJS(img, pl) {
   return { gray: gray, mask: mask, hist: hs, thr: thr, particles: particles, info: info, warn: warn, engine: 'js' };
 }
 async function execute(img, pl) {
-  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx'); });
+  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist'); });
   if (E.mode === 'py' && E.ready && !needJS) {
     try { await new Promise(function (r) { setTimeout(r, 0); }); return E.run(img, pl.steps); }
     catch (e) { setEngine('js'); toast('Python indisponible (' + String(e.message || e).slice(0, 60) + ') : retour au moteur JS'); }
@@ -391,6 +403,7 @@ var DESC = {
   fill: function (s, L) { return L('remplissage des trous', 'hole filling'); },
   watershed: function (s, L) { return L('séparation des objets contigus par watershed sur carte de distance (distance minimale entre centres ' + s.sep + ' px, tolérance de fusion ' + s.tol + ' px)', 'splitting of touching objects by distance-map watershed (minimum centre distance ' + s.sep + ' px, merge tolerance ' + s.tol + ' px)'); },
   plugin: function (s, L) { return L('plugin JavaScript « ' + s.pid + ' » (empreinte du code ' + s.hash + ', paramètres ' + JSON.stringify(s.params) + ')', 'JavaScript plugin "' + s.pid + '" (code fingerprint ' + s.hash + ', parameters ' + JSON.stringify(s.params) + ')'); },
+  stardist: function (s, L) { var nm = s.kind === 'he' ? '2D_versatile_he' : '2D_versatile_fluo', pt = s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692 : 0.479); return L('segmentation des noyaux par StarDist (Schmidt et al., MICCAI 2018 ; modèle pré-entraîné ' + nm + ' converti en ONNX, exécuté par ONNX Runtime Web ; normalisation aux percentiles 1 et 99,8 ; seuil de probabilité ' + pt + ', recouvrement toléré ' + s.nms + ')', 'nuclei segmentation with StarDist (Schmidt et al., MICCAI 2018; pretrained model ' + nm + ' converted to ONNX, run with ONNX Runtime Web; 1 to 99.8 percentile normalization; probability threshold ' + pt + ', NMS threshold ' + s.nms + ')'); },
   onnx: function (s, L) { return L('segmentation par réseau de neurones (ONNX Runtime Web, modèle ' + s.model + ', empreinte ' + s.sha + ', normalisation ' + s.norm + ', seuil de probabilité ' + s.prob + ')', 'neural-network segmentation (ONNX Runtime Web, model ' + s.model + ', fingerprint ' + s.sha + ', ' + s.norm + ' normalisation, probability threshold ' + s.prob + ')'); },
   pycode: function (s, L) { return L('étape Python personnalisée (code consigné dans le JSON du pipeline)', 'custom Python step (code recorded in the pipeline JSON)'); },
   analyze: function (s, L) {
@@ -713,8 +726,11 @@ var CMP = {
     ['Plus de 150 formats (Bio-Formats complet)', [Y, M, Y, Y, M, M, N]],
     ['g', 'Écosystème'],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
-    ['Segmentation par apprentissage profond', [M, N, M, Y, Y, Y, M]],
-    ['3D et séries temporelles', [Y, M, Y, N, Y, Y, M]]
+    ['StarDist intégré (noyaux, modèles pré-entraînés)', [M, N, M, M, M, N, Y]],
+    ['Cellpose', [M, N, M, M, M, N, N]],
+    ['Vos propres modèles (ONNX)', [M, N, M, M, Y, N, Y]],
+    ['Piles Z/T/C, objets 3D séparés, suivi temporel', [Y, M, Y, N, Y, Y, Y]],
+    ['Rendu 3D du volume, lignages (divisions)', [Y, M, M, N, Y, M, N]]
   ]
 };
 function cmpTable() {
@@ -728,7 +744,7 @@ function cmpTable() {
     tb.append(tr);
   });
   t.append(tb);
-  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. 🟡 restants : plugins JavaScript / Python / ONNX sans catalogue, apprentissage profond via vos modèles ONNX, 3D par composantes connexes sans suivi d\'objets.'));
+  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. StarDist (modèles officiels 2D_versatile_fluo et 2D_versatile_he) donne les mêmes objets que la bibliothèque Python de référence ; le suivi temporel donne les mêmes liens que LapTrack sur un time-lapse HeLa réel. Pour les autres outils, 🟡 = via un plugin ou une extension à installer. Non couverts par LUMEN : Cellpose, rendu 3D, divisions cellulaires, catalogue de plugins.'));
   return wrap;
 }
 function showCompare() { X.modal({ title: 'LUMEN face à l\'existant', body: cmpTable(), wide: true, actions: [{ label: 'Fermer', primary: true }] }); }
@@ -873,7 +889,7 @@ function shortcuts() {
   var t = h('table', {}); rows.forEach(function (r) { t.append(h('tr', {}, h('td', {}, h('span', { class: 'kbd' }, r[0])), h('td', { style: 'text-align:left' }, r[1]))); });
   X.modal({ title: 'Raccourcis clavier', body: t, actions: [{ label: 'Fermer', primary: true }] });
 }
-function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Décodeurs zstd : fzstd (MIT).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
+function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Décodeurs zstd : fzstd (MIT). StarDist : Schmidt, Weigert et al., MICCAI 2018 (BSD-3), modèles pré-entraînés officiels convertis en ONNX ; ONNX Runtime Web (MIT).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
 X.menus([
   { label: 'Fichier', items: function () { return [
     { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
@@ -891,11 +907,11 @@ X.menus([
     { label: '🎯 Calibrer l\'échelle', key: 'C', fn: function () { setTool('calib'); toast('Tracez un trait sur une longueur connue'); } }]; } },
   { label: 'Traiter', items: function () { var it = [{ head: 'Ajouter une étape' }]; Object.keys(OPS).forEach(function (k) { it.push({ label: OPS[k].name, fn: function () { P.steps.push(S(k)); renderSteps(); schedule(); } }); }); return it; } },
   { label: 'Analyser', items: function () { return [
-    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 Charger un modèle ONNX…', fn: pickOnnx }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
+    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🛰️ Suivre les objets dans le temps', fn: trackObjects }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 StarDist (noyaux, modèle fourni)', fn: function () { loadPreset('stardist'); } }, { label: '🧠 Charger un autre modèle ONNX…', fn: pickOnnx }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
     { label: '🖱️ Compter à la main', key: 'N', fn: function () { setTool('count'); showTab('qc'); } }, { label: '🕶️ Mode aveugle', fn: function () { $('#chkBlind').checked = !state.blind; $('#chkBlind').onchange.call($('#chkBlind')); }, check: function () { return state.blind; } }, { sep: 1 },
     { label: '📏 Mesurer une distance', key: 'M', fn: function () { setTool('measure'); } }]; } },
   { label: 'Pipeline', items: function () { return [
-    { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
+    { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: '🧠 StarDist : noyaux en fluorescence', fn: function () { loadPreset('stardist'); } }, { label: '🧠 StarDist : noyaux H&E', fn: function () { loadPreset('stardist_he'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
     { label: 'Copier le pipeline (JSON)', fn: function () { X.copy(pipeJSON(), 'Pipeline'); } }, { label: 'Importer un pipeline…', fn: importPipe }]; } },
   { label: 'Affichage', items: function () { return [
     { label: '◐ Thème clair / sombre', fn: function () { X.toggleTheme(); } }, { label: 'Numéros des particules', fn: function () { state.numbers = !state.numbers; draw(); }, check: function () { return state.numbers; } }]; } },

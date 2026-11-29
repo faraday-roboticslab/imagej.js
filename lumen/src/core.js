@@ -1,7 +1,7 @@
 /* LUMEN core : algorithmes d'analyse d'image (purs, sans DOM) */
 (function (root) {
 'use strict';
-var C = { VERSION: '0.5' };
+var C = { VERSION: '0.6' };
 
 /* ---------- canaux & points ---------- */
 C.toChannel = function (rgba, w, h, ch) {
@@ -445,6 +445,157 @@ C.rings = function (labels, w, h) {
     out[key] = polys;
   });
   return out;
+};
+
+/* ---------- StarDist : polygones étoilés -> étiquettes (suppression des non-maxima par recouvrement) ---------- */
+/* prob : Float32 (gh*gw), dist : Float32 (gh*gw*nr) en pixels image ; grille g ; renvoie {labels:Int32Array, n, cand} */
+C.sdLabels = function (prob, dist, gw, gh, nr, g, w, h, probT, nmsT, pgw, pgh) {
+  /* comme la bibliothèque officielle : bande de 2 points exclue au bord de la grille complétée (pgw x pgh) */
+  var cand = [], i, k, b = 2, xe = Math.min(gw, (pgw || gw) - b), ye = Math.min(gh, (pgh || gh) - b);
+  for (var y = b; y < ye; y++) for (var x = b; x < xe; x++) { i = y * gw + x; if (prob[i] > probT) cand.push(i); }
+  cand.sort(function (p, q) { return prob[q] - prob[p]; });
+  var cs = new Float32Array(nr), sn = new Float32Array(nr); for (k = 0; k < nr; k++) { cs[k] = Math.cos(2 * Math.PI * k / nr); sn[k] = Math.sin(2 * Math.PI * k / nr); }
+  var labels = new Int32Array(w * h), areas = [0], n = 0, px = new Float32Array(nr), py = new Float32Array(nr), buf = new Int32Array(4096), xs = new Float32Array(nr);
+  for (var c = 0; c < cand.length; c++) {
+    i = cand[c]; var cy = (i / gw | 0) * g, cx = (i % gw) * g;
+    var y0 = Infinity, y1 = -Infinity;
+    for (k = 0; k < nr; k++) { var d = Math.max(0, dist[i * nr + k]); px[k] = cx + d * cs[k]; py[k] = cy + d * sn[k]; if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k]; }
+    var ya = Math.max(0, Math.ceil(y0)), yb = Math.min(h - 1, Math.floor(y1)), np = 0, area = 0;
+    for (var yy = ya; yy <= yb; yy++) {
+      var m = 0;
+      for (k = 0; k < nr; k++) { var k2 = (k + 1) % nr, ay = py[k], by = py[k2]; if ((ay <= yy && by > yy) || (by <= yy && ay > yy)) xs[m++] = px[k] + (yy - ay) / (by - ay) * (px[k2] - px[k]); }
+      if (m < 2) continue; var sub = xs.subarray(0, m); sub.sort();
+      for (var q = 0; q + 1 < m; q += 2) { var xa = Math.max(0, Math.ceil(sub[q])), xb = Math.min(w - 1, Math.floor(sub[q + 1])); for (var xx = xa; xx <= xb; xx++) { if (np >= buf.length) { var nb = new Int32Array(buf.length * 2); nb.set(buf); buf = nb; } buf[np++] = yy * w + xx; } }
+    }
+    if (np < 1) continue; area = np;
+    /* recouvrement avec les objets déjà retenus */
+    var seen = {}, supp = false;
+    for (k = 0; k < np; k++) { var L = labels[buf[k]]; if (L) seen[L] = (seen[L] || 0) + 1; }
+    for (var key in seen) { if (seen[key] / Math.min(area, areas[key]) > nmsT) { supp = true; break; } }
+    if (supp) continue;
+    n++; areas[n] = area; for (k = 0; k < np; k++) if (!labels[buf[k]]) labels[buf[k]] = n;
+  }
+  return { labels: labels, n: n, cand: cand.length };
+};
+/* étiquettes -> masque binaire où deux objets voisins sont séparés (8-connexité) */
+C.labelsToMask = function (labels, w, h) {
+  var m = new Uint8Array(w * h);
+  for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+    var i = y * w + x, L = labels[i]; if (!L) continue; var cut = false;
+    for (var dy = -1; dy <= 1 && !cut; dy++) for (var dx = -1; dx <= 1; dx++) { var yy = y + dy, xx = x + dx; if (yy < 0 || xx < 0 || yy >= h || xx >= w) continue; var L2 = labels[yy * w + xx]; if (L2 && L2 < L) { cut = true; break; } }
+    m[i] = cut ? 0 : 1;
+  }
+  return m;
+};
+/* percentile exact (sous-échantillonné au-delà de 4 M de valeurs) */
+C.percentiles = function (arr, ps) {
+  var step = Math.max(1, Math.floor(arr.length / 4e6)), n = Math.ceil(arr.length / step), s = new Float32Array(n);
+  for (var i = 0, j = 0; j < n; i += step, j++) s[j] = arr[i];
+  s.sort(); return ps.map(function (p) { var r = p / 100 * (n - 1), lo = Math.floor(r), hi = Math.min(n - 1, lo + 1); return s[lo] + (s[hi] - s[lo]) * (r - lo); });
+};
+
+/* ---------- distance euclidienne 3D exacte (Felzenszwalb), voxels anisotropes : zr = pas Z / pas XY ---------- */
+function edt1d(f, n, w2, d, v, zb) { /* f : carrés des distances le long d'une ligne, w2 : carré du pas */
+  var k = 0, q, s; v[0] = 0; zb[0] = -Infinity; zb[1] = Infinity;
+  for (q = 1; q < n; q++) {
+    s = ((f[q] + w2 * q * q) - (f[v[k]] + w2 * v[k] * v[k])) / (2 * w2 * (q - v[k]));
+    while (s <= zb[k]) { k--; s = ((f[q] + w2 * q * q) - (f[v[k]] + w2 * v[k] * v[k])) / (2 * w2 * (q - v[k])); }
+    k++; v[k] = q; zb[k] = s; zb[k + 1] = Infinity;
+  }
+  k = 0; for (q = 0; q < n; q++) { while (zb[k + 1] < q) k++; var dq = q - v[k]; d[q] = w2 * dq * dq + f[v[k]]; }
+}
+C.edt3d = function (masks, w, h, zr) {
+  var nz = masks.length, n = w * h, D = new Float32Array(n * nz), mx = Math.max(w, h, nz), f = new Float64Array(mx), d = new Float64Array(mx), v = new Int32Array(mx), zb = new Float64Array(mx + 1), x, y, z, i;
+  for (z = 0; z < nz; z++) { var m = masks[z]; for (i = 0; i < n; i++) D[z * n + i] = m[i] ? 1e20 : 0; }
+  for (z = 0; z < nz; z++) for (y = 0; y < h; y++) { var o = z * n + y * w; for (x = 0; x < w; x++) f[x] = D[o + x]; edt1d(f, w, 1, d, v, zb); for (x = 0; x < w; x++) D[o + x] = d[x]; }
+  for (z = 0; z < nz; z++) for (x = 0; x < w; x++) { for (y = 0; y < h; y++) f[y] = D[z * n + y * w + x]; edt1d(f, h, 1, d, v, zb); for (y = 0; y < h; y++) D[z * n + y * w + x] = d[y]; }
+  if (nz > 1) for (i = 0; i < n; i++) { for (z = 0; z < nz; z++) f[z] = D[z * n + i]; edt1d(f, nz, zr * zr, d, v, zb); for (z = 0; z < nz; z++) D[z * n + i] = d[z]; }
+  var big = (w + h + nz * zr); for (i = 0; i < D.length; i++) D[i] = D[i] >= 1e19 ? big : Math.sqrt(D[i]);
+  return D;
+};
+/* ---------- watershed 3D sur carte de distance : sépare les objets collés ; renvoie {lab, n, seeds} comme C.label3d ---------- */
+C.watershed3d = function (masks, w, h, zr, sep) {
+  zr = zr > 0 ? zr : 1; sep = Math.max(1, sep || 3); var nz = masks.length, n = w * h, N = n * nz, D = C.edt3d(masks, w, h, zr), x, y, z, i, k;
+  /* lissage léger (3x3x3) pour éviter les maxima parasites */
+  var S = new Float32Array(N);
+  for (z = 0; z < nz; z++) for (y = 0; y < h; y++) for (x = 0; x < w; x++) { i = z * n + y * w + x; if (!D[i]) continue; var a = 0, c = 0; for (var dz = -1; dz <= 1; dz++) { var zz = z + dz; if (zz < 0 || zz >= nz) continue; for (var dy = -1; dy <= 1; dy++) { var yy = y + dy; if (yy < 0 || yy >= h) continue; for (var dx = -1; dx <= 1; dx++) { var xx = x + dx; if (xx < 0 || xx >= w) continue; a += D[zz * n + yy * w + xx]; c++; } } } S[i] = a / c; }
+  /* germes : maxima locaux dans un voisinage ellipsoïdal de rayon sep (xy) et sep / zr (z) */
+  var rz = Math.max(1, Math.round(sep / zr)), lab = new Int32Array(N), seeds = [], offs = [];
+  for (dz = -rz; dz <= rz; dz++) for (dy = -sep; dy <= sep; dy++) for (dx = -sep; dx <= sep; dx++) { if (!dx && !dy && !dz) continue; if ((dx * dx + dy * dy) / (sep * sep) + (dz * dz) / (rz * rz) <= 1.0001) offs.push([dx, dy, dz]); }
+  for (z = 0; z < nz; z++) for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+    i = z * n + y * w + x; var s = S[i]; if (s < 1.0) continue; var isMax = true;
+    for (k = 0; k < offs.length; k++) { xx = x + offs[k][0]; yy = y + offs[k][1]; zz = z + offs[k][2]; if (xx < 0 || yy < 0 || zz < 0 || xx >= w || yy >= h || zz >= nz) continue; var j = zz * n + yy * w + xx, sj = S[j]; if (sj > s || (sj === s && j < i)) { isMax = false; break; } }
+    if (isMax) seeds.push(i);
+  }
+  /* inondation par priorité (file à seaux sur la distance quantifiée) */
+  var mxD = 0; for (i = 0; i < N; i++) if (S[i] > mxD) mxD = S[i];
+  var NB = 512, kq = (NB - 1) / Math.max(1e-6, mxD), buckets = []; for (k = 0; k < NB; k++) buckets.push([]);
+  seeds.forEach(function (si, q) { lab[si] = q + 1; buckets[Math.round(S[si] * kq)].push(si); });
+  var nb6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], level = NB - 1;
+  while (level >= 0) {
+    var B = buckets[level]; if (!B.length) { level--; continue; }
+    i = B.pop(); z = (i / n) | 0; var r = i - z * n; y = (r / w) | 0; x = r - y * w;
+    for (k = 0; k < 6; k++) { xx = x + nb6[k][0]; yy = y + nb6[k][1]; zz = z + nb6[k][2]; if (xx < 0 || yy < 0 || zz < 0 || xx >= w || yy >= h || zz >= nz) continue; j = zz * n + yy * w + xx; if (lab[j] || !masks[zz][yy * w + xx]) continue; lab[j] = lab[i]; var lv = Math.min(level, Math.round(S[j] * kq)); buckets[lv].push(j); }
+  }
+  /* voxels de masque sans germe atteint (îlots minuscules) : composantes connexes classiques */
+  var rest = false; for (i = 0; i < N && !rest; i++) if (!lab[i] && masks[(i / n) | 0][i % n]) rest = true;
+  var nlab = seeds.length;
+  if (rest) { var rm = []; for (z = 0; z < nz; z++) { var m2 = new Uint8Array(n); for (i = 0; i < n; i++) m2[i] = masks[z][i] && !lab[z * n + i] ? 1 : 0; rm.push(m2); } var L2 = C.label3d(rm, w, h, true); for (i = 0; i < N; i++) if (L2.lab[i]) lab[i] = nlab + L2.lab[i]; nlab += L2.n; }
+  return { lab: lab, n: nlab, seeds: seeds.length };
+};
+
+/* ---------- suivi d'objets dans le temps : affectation optimale image par image (LAP), fermeture de trous ---------- */
+function hungarian(cost, n) { /* matrice carrée n x n (tableau plat), renvoie col[ligne] */
+  var u = new Float64Array(n + 1), v = new Float64Array(n + 1), p = new Int32Array(n + 1), way = new Int32Array(n + 1), i, j;
+  for (i = 1; i <= n; i++) {
+    p[0] = i; var j0 = 0, minv = new Float64Array(n + 1).fill(Infinity), used = new Uint8Array(n + 1);
+    do { used[j0] = 1; var i0 = p[j0], delta = Infinity, j1 = 0;
+      for (j = 1; j <= n; j++) if (!used[j]) { var cur = cost[(i0 - 1) * n + j - 1] - u[i0] - v[j]; if (cur < minv[j]) { minv[j] = cur; way[j] = j0; } if (minv[j] < delta) { delta = minv[j]; j1 = j; } }
+      for (j = 0; j <= n; j++) { if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta; }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { var j2 = way[j0]; p[j0] = p[j2]; j0 = j2; } while (j0);
+  }
+  var res = new Int32Array(n); for (j = 1; j <= n; j++) if (p[j]) res[p[j] - 1] = j - 1; return res;
+}
+/* frames[t] = [{x, y, ...}] ; opt : {maxDist (px), maxGap (images manquantes tolérées, défaut 1)} ; renvoie {tracks:[{id, pts:[{t, i, x, y}]}], links} */
+C.track = function (frames, opt) {
+  opt = opt || {}; var D = opt.maxDist > 0 ? opt.maxDist : 15, D2 = D * D, G = opt.maxGap == null ? 1 : opt.maxGap, tracks = [], open = [], t, i, j;
+  for (t = 0; t < frames.length; t++) {
+    var dets = frames[t] || [], act = open.filter(function (tr) { return t - tr.pts[tr.pts.length - 1].t <= G + 1; }), n = act.length, m = dets.length, assigned = new Int32Array(m).fill(-1);
+    if (n && m) {
+      var N = n + m;
+      if (N <= 900) {
+        var BIG = 1e12, cost = new Float64Array(N * N);
+        for (i = 0; i < N; i++) for (j = 0; j < N; j++) {
+          var c;
+          if (i < n && j < m) { var lp = act[i].pts[act[i].pts.length - 1], dx = lp.x - dets[j].x, dy = lp.y - dets[j].y, d2 = dx * dx + dy * dy; c = d2 <= D2 ? d2 : BIG; }
+          else if (i < n) c = (j - m === i) ? D2 : BIG;
+          else if (j < m) c = (i - n === j) ? D2 : BIG;
+          else c = 0;
+          cost[i * N + j] = c;
+        }
+        var col = hungarian(cost, N); for (i = 0; i < n; i++) if (col[i] < m && cost[i * N + col[i]] < BIG) assigned[col[i]] = i;
+      } else { /* très grand nombre d'objets : plus proches voisins d'abord */
+        var pairs = []; for (i = 0; i < n; i++) { var l2 = act[i].pts[act[i].pts.length - 1]; for (j = 0; j < m; j++) { var ex = l2.x - dets[j].x, ey = l2.y - dets[j].y, e2 = ex * ex + ey * ey; if (e2 <= D2) pairs.push([e2, i, j]); } }
+        pairs.sort(function (a, b) { return a[0] - b[0]; }); var usedT = new Uint8Array(n);
+        pairs.forEach(function (p) { if (!usedT[p[1]] && assigned[p[2]] < 0) { usedT[p[1]] = 1; assigned[p[2]] = p[1]; } });
+      }
+    }
+    for (j = 0; j < m; j++) {
+      var pt = { t: t, i: j, x: dets[j].x, y: dets[j].y };
+      if (assigned[j] >= 0) act[assigned[j]].pts.push(pt);
+      else { var tr = { id: tracks.length + 1, pts: [pt] }; tracks.push(tr); open.push(tr); }
+    }
+    open = open.filter(function (tr) { return t - tr.pts[tr.pts.length - 1].t <= G; });
+  }
+  return { tracks: tracks };
+};
+/* statistiques d'une trajectoire (k : unité par pixel, dt : durée entre deux images) */
+C.trackStats = function (tr, k, dt) {
+  k = k || 1; dt = dt || 1; var p = tr.pts, path = 0, i; for (i = 1; i < p.length; i++) path += Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
+  var net = Math.hypot(p[p.length - 1].x - p[0].x, p[p.length - 1].y - p[0].y), dur = (p[p.length - 1].t - p[0].t) * dt;
+  return { id: tr.id, n: p.length, t0: p[0].t, t1: p[p.length - 1].t, duration: dur, path: path * k, net: net * k, speed: dur > 0 ? path * k / dur : 0, straight: path > 0 ? net / path : 0 };
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = C; else root.LumenCore = C;

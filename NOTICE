@@ -7,3 +7,7 @@ Données de test (non intégrées, téléchargées par tests/fixtures/fetch_real
 Chargés à la demande depuis un CDN : Pyodide (MPL-2.0) avec NumPy, SciPy, scikit-image (BSD), ONNX Runtime Web (MIT), imjoy-rpc (MIT).
 Idées reprises d'ImageJ.JS : partage par paramètres d'URL (open, install-macro), service ImJoy RPC, lecture OME-Zarr, installation de macros par lien.
 ImageJ.JS repose sur CheerpJ (Leaning Technologies) : vérifiez ses conditions de licence avant tout usage commercial d'ImageJ.JS.
+
+Modèles StarDist (lumen/models/) : poids pré-entraînés officiels 2D_versatile_fluo et 2D_versatile_he (github.com/stardist/stardist-models, licence BSD-3-Clause, Uwe Schmidt et Martin Weigert), convertis en ONNX sans modification des poids. Citer : Schmidt et al., MICCAI 2018.
+ONNX Runtime Web 1.20.1 (lumen/ort/) : Microsoft, licence MIT.
+Données de test supplémentaires (non intégrées) : images d'essai de StarDist (noyaux 2D et 3D, H&E), sous-ensemble Fluo-N2DL-HeLa du Cell Tracking Challenge distribué avec trackastra (weigertlab/trackastra).

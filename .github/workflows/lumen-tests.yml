@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy scipy tifffile zarr numcodecs onnx onnxruntime pillow imagecodecs scikit-image aicspylibczi readlif nd2 pylibCZIrw openslide-python openslide-bin
+      - run: pip install numpy scipy tifffile zarr numcodecs onnx onnxruntime pillow imagecodecs scikit-image aicspylibczi readlif nd2 pylibCZIrw openslide-python openslide-bin tensorflow stardist laptrack pandas
       - name: Build
         run: cd lumen/src && node build.js && git diff --exit-code ../index.html
       - name: Tests
@@ -32,3 +32,5 @@ jobs:
           python fixtures/make_format_refs.py && node testformats.js
           python fixtures/make_wsi.py && node testwsi.js
           python fixtures/make_zarr3.py && node testzarr3.js
+          python fixtures/make_stardist_refs.py && node teststardist.js && node test3dws.js
+          python fixtures/make_track_refs.py && node testtrack.js

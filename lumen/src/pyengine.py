@@ -168,6 +168,25 @@ def run_core(rgba, raw, w, h, maxv, steps, minv=0.0):
                     mask = ndi.binary_closing(mask, s, iterations=n)
                 else:
                     mask = ndi.binary_opening(mask, s, iterations=n)
+        elif op == 'stardist':
+            # Hors navigateur (script exporté) : bibliothèque StarDist officielle, même modèle pré-entraîné.
+            try:
+                from stardist.models import StarDist2D
+                from csbdeep.utils import normalize as _sdnorm
+            except ImportError:
+                warn.append('Étape %d : installez stardist et tensorflow (pip install stardist tensorflow)' % (i + 1))
+                info[i] = 'ignoré'
+                continue
+            he = st.get('kind') == 'he'
+            _m = StarDist2D.from_pretrained('2D_versatile_he' if he else '2D_versatile_fluo')
+            _x = _sdnorm(np.asarray(rgba).reshape(h, w, 4)[..., :3].astype(np.float32), 1, 99.8, axis=(0, 1, 2)) if he else _sdnorm(gray, 1, 99.8)
+            _kw = {'nms_thresh': float(st.get('nms', 0.3))}
+            if float(st.get('prob', 0)) > 0:
+                _kw['prob_thresh'] = float(st['prob'])
+            _lab, _ = _m.predict_instances(_x, **_kw)
+            from skimage.segmentation import find_boundaries
+            mask = (_lab > 0) & ~find_boundaries(_lab, mode='inner', connectivity=2)
+            info[i] = '%d noyaux détectés' % int(_lab.max())
         elif op == 'fill':
             if need():
                 mask = ndi.binary_fill_holes(mask)
