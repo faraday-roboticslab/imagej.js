@@ -1,5 +1,13 @@
 # Changelog
 
+**Fork Faraday Lab, LUMEN v1.1**
+ - Classification de pixels par apprentissage interactif (outil 🖌️ Entraîner) : on peint quelques traits par classe, une forêt aléatoire apprend sur des caractéristiques multi-échelles (lissage, gradient, laplacien, hessienne) et colore le reste en direct ; le modèle devient une étape de pipeline, rejouable sur d'autres images et en lot
+ - Validation : caractéristiques identiques à `scipy.ndimage` (4,8e-7) ; IoU moyen 0,699 contre 0,695 pour `scikit-learn` sur 6 images DAPI annotées avec les mêmes 800 pixels étiquetés ; 3 classes sur une lame IHC réelle : exactitude 0,969 contre 0,966
+ - Classification d'objets interactive (outil 🏷️ Classer) : on clique quelques objets par classe, LUMEN classe les autres (forme, intensité, couleur, colorants) et donne les pourcentages ; export CSV
+ - Séparation des colorants H&E et H-DAB (Ruifrok et Johnston), valeurs identiques à `skimage.color.rgb2hed` et `separate_stains` ; préréglage « Noyaux sur lame IHC »
+ - Régions d'intérêt à main levée (outil 🔲 Région) : l'analyse se limite aux régions, densité par mm² si l'échelle est connue
+ - Code propre à LUMEN (`ml.js`), aucune dépendance ajoutée
+
 **Fork Faraday Lab, LUMEN v1.0**
  - Scripts natifs : moteur de macros ImageJ (IJM : variables, boucles, conditions, fonctions, tableaux, table de résultats, journal, plusieurs images, imageCalculator) et scripts Groovy et Jython pilotés par `IJ.run` ; étape de pipeline « Script », ouverture de fichiers `.ijm`, `.groovy`, `.py` ; aucune JVM
  - 5 macros de test exécutées par LUMEN et par le vrai ImageJ sur 5 images réelles (8 et 16 bits) : même journal et même table de résultats 25 fois sur 25 (`tests/testscript.js`) ; Groovy et Jython donnent les mêmes résultats que la macro équivalente (non rejoués dans un vrai Fiji)

@@ -212,6 +212,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <select id="preset" style="flex:1">
      <option value="nuclei">Noyaux / cellules claires sur fond sombre</option>
      <option value="stardist">🧠 StarDist : noyaux en fluorescence (IA)</option>
+     <option value="ihc">🧫 Noyaux sur lame IHC (H-DAB)</option>
      <option value="fiji">🔬 Compatibilité Fiji (identique à ImageJ)</option>
      <option value="stardist_he">🧠 StarDist : noyaux H&amp;E (IA)</option>
      <option value="dark">Particules sombres sur fond clair</option>
@@ -238,6 +239,9 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <button data-tool="pan" class="on" title="Déplacer / zoomer (H)">✋ Main</button>
     <button data-tool="measure" title="Mesurer une distance (M)">📏 Mesurer</button>
     <button data-tool="calib" title="Calibrer l'échelle (C)">🎯 Calibrer</button>
+    <button data-tool="train" title="Entraîner un classifieur de pixels au pinceau">🖌️ Entraîner</button>
+    <button data-tool="class" title="Classer les objets détectés en cliquant des exemples">🏷️ Classer</button>
+    <button data-tool="region" title="Tracer une région d'intérêt">🔲 Région</button>
     <button data-tool="count" title="Compter à la main : clic = ajouter, Maj+clic = retirer (N)">🖱️ Compter</button>
    </div>
    <div class="seg" id="views">

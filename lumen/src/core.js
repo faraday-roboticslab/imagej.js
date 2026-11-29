@@ -1,7 +1,7 @@
 /* LUMEN core : algorithmes d'analyse d'image (purs, sans DOM) */
 (function (root) {
 'use strict';
-var C = { VERSION: '1.0' };
+var C = { VERSION: '1.1' };
 
 /* ---------- canaux & points ---------- */
 C.toChannel = function (rgba, w, h, ch) {

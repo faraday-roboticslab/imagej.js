@@ -280,6 +280,8 @@ IO.ijmPipeline = function (steps, pid, scale) {
       case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + (s.method === 'ij' ? (s.bg === 'light' ? ' light' : '') + '");' : '"); // approximation (LUMEN soustrait un flou gaussien)')); break;
       case 'blur': L.push('run("Gaussian Blur...", "sigma=' + s.sigma + '");'); break;
       case 'filter': L.push(s.kind === 'unsharp' ? 'run("Unsharp Mask...", "radius=' + s.radius + ' mask=' + (+s.weight).toFixed(2) + '");' : 'run("' + (s.kind === 'mean' ? 'Mean' : 'Median') + '...", "radius=' + s.radius + '");'); break;
+      case 'pixelclf': L.push('// classifieur de pixels entraîné dans LUMEN : équivalent Fiji = Trainable Weka Segmentation (modèle non transférable)'); break;
+      case 'stain': L.push('run("Colour Deconvolution", "vectors=[' + (s.stains === 'H-DAB' ? 'H DAB' : 'H&E DAB') + ']"); // plugin Fiji, vecteurs proches mais non identiques'); break;
       case 'deconv': L.push('// déconvolution Richardson-Lucy (' + s.iter + ' itérations) : pas d\'équivalent dans ImageJ de base (plugin DeconvolutionLab2)'); break;
       case 'script': L.push('// script ' + s.lang + ' : voir le code dans le JSON du pipeline'); if (s.lang === 'ijm') L.push(s.code); break;
       case 'bc': L.push('// luminosité ' + s.b + ' / contraste ×' + s.c + ' : à régler via Image > Adjust > Brightness/Contrast'); break;

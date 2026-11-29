@@ -22,6 +22,19 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 ## Lien avec ImageJ.JS
 Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=...` avec l'équivalent ImageJ du pipeline. Avec le préréglage « Compatibilité Fiji » (toutes les étapes en mode ImageJ) l'équivalence est **exacte**. Avec les étapes propres à LUMEN elle reste approximative.
 
+## Apprentissage interactif et pathologie (v1.1)
+| Fonction | Contrôle | Résultat |
+|---|---|---|
+| Caractéristiques multi-échelles | vs `scipy.ndimage` | écart relatif 4,8e-7 |
+| Classifieur de pixels (forêt aléatoire) | vs `scikit-learn`, 6 images DAPI annotées | IoU 0,699 contre 0,695 |
+| Classifieur de pixels couleur, 3 classes | vs `scikit-learn`, lame IHC réelle | exactitude 0,969 contre 0,966 |
+| Séparation des colorants H&E, H-DAB | vs `scikit-image` | valeurs identiques |
+| Classification d'objets | 60 objets étiquetés, règle cachée | exactitude 0,997 |
+
+`python3 fixtures/make_ml_refs.py && node testml.js`, puis `tests/e2e18.py` pour l'interface.
+
+Formats : la lecture des 150 formats de Bio-Formats n'est pas intégrée. Bio-Formats est sous GPL et ne tourne dans un navigateur qu'avec CheerpJ, dont l'usage par une entreprise demande une licence payante. LUMEN lit nativement environ 25 formats ; pour les autres, convertir avec `bioformats2raw` (OME-Zarr) ou `bfconvert` (OME-TIFF), que LUMEN ouvre directement.
+
 ## Scripts, déconvolution, FRAP, formats (v1.0)
 | Fonction | Contrôle | Résultat |
 |---|---|---|
