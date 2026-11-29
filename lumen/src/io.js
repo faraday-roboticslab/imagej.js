@@ -25,7 +25,7 @@ function parseMeta(desc, xres, nImages) {
     if (ch * sl * fr === nImages) { meta.nc = ch; meta.nz = sl; meta.nt = fr; meta.order = 'XYCZT'; meta.source = 'imagej'; }
     else if (im === nImages) { meta.nz = nImages; }
     var un = unitName(g('unit') || ''); if (un && xres > 0) meta.pixel = { ppu: xres, unit: un };
-    var sp = +g('spacing'); if (sp > 0) meta.zstep = sp;
+    var sp = +g('spacing'); if (sp > 0) meta.zstep = sp; var fi = +g('finterval'); if (fi > 0) meta.finterval = fi;
   }
   return meta;
 }
@@ -268,7 +268,7 @@ IO.ijmRois = function (rings, rows, name) {
   return L.join('\n');
 };
 IO.ijmPipeline = function (steps, pid, scale) {
-  var act = steps.filter(function (s) { return s.on !== false; }), exact = act.length > 0 && act.every(function (s) { return (s.op === 'channel' && s.conv === 'ij' && s.ch === 'gray') || (s.op === 'background' && s.method === 'ij') || (s.op === 'threshold' && (/^ij_/.test(s.method) || s.method === 'manual')) || s.op === 'fill' || s.op === 'invert' || (s.op === 'watershed' && s.mode === 'ij') || (s.op === 'analyze' && s.mode === 'ij'); });
+  var act = steps.filter(function (s) { return s.on !== false; }), exact = act.length > 0 && act.every(function (s) { return (s.op === 'channel' && s.conv === 'ij' && s.ch === 'gray') || (s.op === 'background' && s.method === 'ij') || (s.op === 'threshold' && (/^ij_/.test(s.method) || s.method === 'manual')) || (s.op === 'blur' && s.mode === 'ij') || s.op === 'filter' || (s.op === 'morph' && s.impl === 'ij') || s.op === 'fill' || s.op === 'invert' || (s.op === 'watershed' && s.mode === 'ij') || (s.op === 'analyze' && s.mode === 'ij'); });
   var L = ['// Équivalent ImageJ / Fiji du pipeline LUMEN ' + pid + '.', exact ? '// Correspondance EXACTE : toutes les étapes sont en mode ImageJ (algorithmes portés ligne à ligne, validés pixel à pixel contre ImageJ).' : '// ATTENTION : correspondance APPROXIMATIVE pour les étapes hors mode ImageJ. Le préréglage « Compatibilité Fiji » donne une correspondance exacte.', '// Les commandes « Auto Local Threshold » exigent le plugin Fiji du même nom.', 'run("8-bit");'];
   if (exact) L.push('id = getImageID(); run("Duplicate...", "title=lumen_mesure"); selectImage(id); // copie 8 bits pour les mesures d\'intensité');
   if (scale) L.push('run("Set Scale...", "distance=' + scale.ppu + ' known=1 unit=' + (scale.unit === 'µm' ? 'um' : scale.unit) + '");');
@@ -279,6 +279,9 @@ IO.ijmPipeline = function (steps, pid, scale) {
       case 'channel': if (s.ch !== 'gray') L.push('// canal ' + s.ch + ' : utilisez Image > Color > Split Channels puis sélectionnez le canal'); break;
       case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + (s.method === 'ij' ? (s.bg === 'light' ? ' light' : '') + '");' : '"); // approximation (LUMEN soustrait un flou gaussien)')); break;
       case 'blur': L.push('run("Gaussian Blur...", "sigma=' + s.sigma + '");'); break;
+      case 'filter': L.push(s.kind === 'unsharp' ? 'run("Unsharp Mask...", "radius=' + s.radius + ' mask=' + (+s.weight).toFixed(2) + '");' : 'run("' + (s.kind === 'mean' ? 'Mean' : 'Median') + '...", "radius=' + s.radius + '");'); break;
+      case 'deconv': L.push('// déconvolution Richardson-Lucy (' + s.iter + ' itérations) : pas d\'équivalent dans ImageJ de base (plugin DeconvolutionLab2)'); break;
+      case 'script': L.push('// script ' + s.lang + ' : voir le code dans le JSON du pipeline'); if (s.lang === 'ijm') L.push(s.code); break;
       case 'bc': L.push('// luminosité ' + s.b + ' / contraste ×' + s.c + ' : à régler via Image > Adjust > Brightness/Contrast'); break;
       case 'invert': L.push('run("Invert");'); break;
       case 'threshold':
@@ -286,7 +289,7 @@ IO.ijmPipeline = function (steps, pid, scale) {
         else if (s.method === 'manual') L.push('setThreshold(' + (s.objects === 'bright' ? (s.value + 1) + ', 255' : '0, ' + s.value) + ');');
         else L.push('setAutoThreshold("' + (/^ij_/.test(s.method) ? s.method.slice(3) : mm[s.method]) + (s.objects === 'bright' ? ' dark' : '') + '");');
         L.push('setOption("BlackBackground", true); run("Convert to Mask");'); thrDone = true; break;
-      case 'morph': { var cmd = { open: 'Open', close: 'Close', erode: 'Erode', dilate: 'Dilate' }[s.mode]; for (var q = 0; q < s.n; q++) L.push('run("' + cmd + '");'); break; }
+      case 'morph': { var cmd = { open: 'Open', close: 'Close-', erode: 'Erode', dilate: 'Dilate' }[s.mode]; if (s.impl === 'ij') { L.push('run("Options...", "iterations=' + s.n + ' count=1 black"); run("' + cmd + '"); run("Options...", "iterations=1 count=1 black");'); } else for (var q = 0; q < s.n; q++) L.push('run("' + cmd + '");'); break; }
       case 'stardist': L.push('run("Command From Macro", "command=[de.csbdresden.stardist.StarDist2D], args=[\'input\':\'" + getTitle() + "\', \'modelChoice\':\'' + (s.kind === 'he' ? 'Versatile (H&E nuclei)' : 'Versatile (fluorescent nuclei)') + '\', \'normalizeInput\':\'true\', \'percentileBottom\':\'1.0\', \'percentileTop\':\'99.8\', \'probThresh\':\'' + (s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692478 : 0.479071)) + '\', \'nmsThresh\':\'' + s.nms + '\', \'outputType\':\'Both\', \'nTiles\':\'1\'], process=[false]"); // plugin StarDist de Fiji (site de mise à jour CSBDeep + StarDist), même modèle'); thrDone = true; break;
       case 'fill': L.push('run("Fill Holes");'); break;
       case 'watershed': L.push(s.mode === 'ij' ? 'run("Watershed");' : 'run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;

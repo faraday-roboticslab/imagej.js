@@ -1,5 +1,15 @@
 # Changelog
 
+**Fork Faraday Lab, LUMEN v1.0**
+ - Scripts natifs : moteur de macros ImageJ (IJM : variables, boucles, conditions, fonctions, tableaux, table de résultats, journal, plusieurs images, imageCalculator) et scripts Groovy et Jython pilotés par `IJ.run` ; étape de pipeline « Script », ouverture de fichiers `.ijm`, `.groovy`, `.py` ; aucune JVM
+ - 5 macros de test exécutées par LUMEN et par le vrai ImageJ sur 5 images réelles (8 et 16 bits) : même journal et même table de résultats 25 fois sur 25 (`tests/testscript.js`) ; Groovy et Jython donnent les mêmes résultats que la macro équivalente (non rejoués dans un vrai Fiji)
+ - Nouveaux portages ImageJ identiques : Gaussian Blur (35 cas, 0 pixel différent, 8 et 16 bits, sigma 1 à 60), morphologie binaire Erode / Dilate / Open / Close avec itérations (24 cas), Median et Mean (32 cas), Unsharp Mask (12 cas)
+ - Déconvolution Richardson-Lucy 2D (étape de pipeline, PSF gaussienne en pixels ou calculée depuis NA et longueur d'onde) et 3D (pile entière) ; écart maximal 1e-14 avec `skimage.restoration.richardson_lucy` sur 4 images et une pile réelles
+ - Analyse FRAP : détection de l'image de blanchiment, de la zone blanchie, de la cellule et du fond, double normalisation, ajustement exponentiel, fraction mobile, t½, courbe, export CSV ; ajustement identique à `scipy.optimize.curve_fit` à 1e-5 près (série synthétique, pas de jeu FRAP réel disponible)
+ - Formats natifs supplémentaires : Gatan DM3 / DM4, MRC / CCP4, DICOM non compressé, NIfTI-1 (`.nii`, `.nii.gz`), FITS, NRRD (brut et gzip), MetaMorph STK, Princeton SPE, NumPy NPY, PGM / PPM, import de fichier brut ; 26 fichiers (17 réels) comparés à leur lecteur Python de référence, 0 valeur différente ; DeltaVision lu par le même code que MRC mais non vérifié sur un fichier réel
+ - Chaîne complète LUMEN contre la macro exportée rejouée dans ImageJ : 24 pipelines sur 24, dont un avec médian, Unsharp Mask, flou, moyen et morphologie itérée
+ - Lecture de l'intervalle temporel (`finterval`) des TIFF ImageJ
+
 **Fork Faraday Lab, LUMEN v0.9**
  - Mode ImageJ identique : quatre algorithmes d'ImageJ (domaine public) portés ligne à ligne en JavaScript et validés contre le vrai ImageJ
  - Seuillage : les 17 méthodes automatiques d'ImageJ (Default, Huang, Intermodes, IsoData, IJ_IsoData, Li, MaxEntropy, Mean, MinError, Minimum, Moments, Otsu, Percentile, RenyiEntropy, Shanbhag, Triangle, Yen) ; 5 219 seuils identiques sur 5 219

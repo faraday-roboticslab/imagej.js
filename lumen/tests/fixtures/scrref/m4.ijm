@@ -1,0 +1,23 @@
+// arithmétique, morphologie itérée, échelle, redirection
+run("8-bit");
+run("Duplicate...", "title=mesure");
+selectImage(1);
+run("Multiply...", "value=1.5");
+run("Add...", "value=10");
+run("Subtract...", "value=4");
+getStatistics(area, mean, min, max);
+print("apres math : " + d2s(mean, 4) + " " + min + " " + max);
+moy = mean;
+setThreshold(round(moy * 2), 255);
+run("Convert to Mask");
+run("Options...", "iterations=2 count=1 black");
+run("Open");
+run("Close-");
+run("Options...", "iterations=1 count=1 black");
+run("Erode");
+run("Dilate");
+run("Set Scale...", "distance=2 known=1 unit=um");
+run("Set Measurements...", "area mean min centroid perimeter fit feret's integrated redirect=mesure decimal=6");
+run("Analyze Particles...", "size=10-400 circularity=0.30-1.00 display clear exclude");
+print("objets=" + nResults);
+if (nResults > 0) print("premier=" + d2s(getResult("Area", 0), 4) + " dernier=" + d2s(getResult("Feret", nResults - 1), 4));

@@ -1490,8 +1490,14 @@ P.analyze = function (mask, meas, w, h, opt) {
   for (var sy = 0; sy < h; sy++) for (var sx = 0; sx < w; sx++) {
     var s0 = sy * w + sx; if (!mask[s0] || tmp[s0]) continue; raw++;
     var sp = 0, cnt = 0, minx = sx, maxx = sx, miny = sy, maxy = sy, sumx = 0, sumy = 0, sumv = 0, list = []; stack[sp++] = s0; tmp[s0] = raw;
-    while (sp) { var p = stack[--sp], px = p % w, py = (p / w) | 0; list.push(p); cnt++; sumx += px; sumy += py; if (meas) sumv += meas[p]; if (px < minx) minx = px; if (px > maxx) maxx = px; if (py < miny) miny = py; if (py > maxy) maxy = py;
+    while (sp) { var p = stack[--sp], px = p % w, py = (p / w) | 0; list.push(p); if (px < minx) minx = px; if (px > maxx) maxx = px; if (py < miny) miny = py; if (py > maxy) maxy = py;
       for (var dy = -1; dy <= 1; dy++) { var yy = py + dy; if (yy < 0 || yy >= h) continue; for (var dx = -1; dx <= 1; dx++) { var xx = px + dx; if (xx < 0 || xx >= w) continue; var q = yy * w + xx; if (mask[q] && !tmp[q]) { tmp[q] = raw; stack[sp++] = q; } } } }
+    if (opt.include) { /* trous inclus : intérieur du contour extérieur, comme le polygone tracé par ImageJ */
+      var bw0 = maxx - minx + 3, bh0 = maxy - miny + 3, seen = new Uint8Array(bw0 * bh0), q2 = [0], qi = 0; seen[0] = 1;
+      while (qi < q2.length) { var c0 = q2[qi++], cx = c0 % bw0, cy = (c0 / bw0) | 0, nb = [[1, 0], [-1, 0], [0, 1], [0, -1]]; for (var ni = 0; ni < 4; ni++) { var ex2 = cx + nb[ni][0], ey2 = cy + nb[ni][1]; if (ex2 < 0 || ey2 < 0 || ex2 >= bw0 || ey2 >= bh0) continue; var ei = ey2 * bw0 + ex2; if (seen[ei]) continue; var gx = ex2 - 1 + minx, gy = ey2 - 1 + miny; if (gx >= minx && gx <= maxx && gy >= miny && gy <= maxy && tmp[gy * w + gx] === raw) continue; seen[ei] = 1; q2.push(ei); } }
+      for (var fy = miny; fy <= maxy; fy++) for (var fx = minx; fx <= maxx; fx++) { var fp = fy * w + fx; if (tmp[fp] !== raw && !seen[(fy - miny + 1) * bw0 + fx - minx + 1]) { tmp[fp] = raw; list.push(fp); } } }
+    var vmin = Infinity, vmax = -Infinity, sum2 = 0; cnt = list.length;
+    for (var li = 0; li < cnt; li++) { var lp = list[li]; sumx += lp % w; sumy += (lp / w) | 0; if (meas) { var mv = meas[lp]; sumv += mv; sum2 += mv * mv; if (mv < vmin) vmin = mv; if (mv > vmax) vmax = mv; } }
     var include = true; if (opt.excludeEdges && (minx === 0 || miny === 0 || maxx === w - 1 || maxy === h - 1)) include = false;
     var cur = raw, inside = function (x, y) { return x >= 0 && y >= 0 && x < w && y < h && tmp[y * w + x] === cur; }, ex = sx; do { ex++; } while (inside(ex, sy));
     var poly = P.trace(inside, ex, sy), perim = P.tracedPerimeter(poly.x, poly.y), circ = perim === 0 ? 0 : 4 * Math.PI * (cnt / (perim * perim));
@@ -1502,11 +1508,88 @@ P.analyze = function (mask, meas, w, h, opt) {
     var el = P.ellipse(em, bw, bh), hull = P.hull(poly.x, poly.y), hullA = P.polyArea(hull), fe = P.feret(hull), mean = meas ? sumv / cnt : 0;
     for (k = 0; k < list.length; k++) labels[list[k]] = id;
     if (circ > 1) circ = 1;
-    rows.push({ id: id, x: sumx / cnt + 0.5, y: sumy / cnt + 0.5, area: cnt, perim: perim, circ: circ, major: el.major, minor: el.minor, ar: el.major / el.minor, round: 4 * cnt / (Math.PI * el.major * el.major), angle: el.angle, solidity: cnt / hullA, feret: fe.feret, minFeret: fe.minFeret, mean: mean, rawInt: sumv, ed: 2 * Math.sqrt(cnt / Math.PI), ecc: Math.sqrt(Math.max(0, 1 - Math.pow(el.minor / el.major, 2))), bx: minx, by: miny, bw: bw, bh: bh, xs: sx, ys: sy, poly: poly });
+    rows.push({ id: id, x: sumx / cnt + 0.5, y: sumy / cnt + 0.5, area: cnt, perim: perim, circ: circ, major: el.major, minor: el.minor, ar: el.major / el.minor, round: 4 * cnt / (Math.PI * el.major * el.major), angle: el.angle, solidity: cnt / hullA, feret: fe.feret, minFeret: fe.minFeret, mean: mean, rawInt: sumv, min: meas ? vmin : 0, max: meas ? vmax : 0, std: meas && cnt > 1 ? Math.sqrt(Math.max(0, (cnt * sum2 - sumv * sumv) / cnt / (cnt - 1))) : 0, ed: 2 * Math.sqrt(cnt / Math.PI), ecc: Math.sqrt(Math.max(0, 1 - Math.pow(el.minor / el.major, 2))), bx: minx, by: miny, bw: bw, bh: bh, xs: sx, ys: sy, poly: poly });
   }
   return { rows: rows, labels: labels };
 };
 root.IJP = P; if (typeof module !== 'undefined' && module.exports) module.exports = P;
+})(typeof self !== 'undefined' ? self : global);
+/* ---------------- « Gaussian Blur » et morphologie binaire d'ImageJ (GaussianBlur.java de M. Schmid, ByteProcessor.java ; domaine public), traduits ligne à ligne ---------------- */
+(function (root) {
+'use strict';
+var G = {}, fr = Math.fround;
+function makeGaussianKernel(sigma, accuracy, maxRadius) {
+  var kRadius = Math.trunc(Math.ceil(sigma * Math.sqrt(-2 * Math.log(accuracy)))) + 1; if (maxRadius < 50) maxRadius = 50; if (kRadius > maxRadius) kRadius = maxRadius;
+  var k0 = new Float32Array(kRadius), k1 = new Float32Array(kRadius), i;
+  for (i = 0; i < kRadius; i++) k0[i] = Math.exp(-0.5 * i * i / sigma / sigma);
+  if (kRadius < maxRadius && kRadius > 3) { var sqrtSlope = Number.MAX_VALUE, r = kRadius; while (r > Math.trunc(kRadius / 2)) { r--; var a = Math.sqrt(k0[r]) / (kRadius - r); if (a < sqrtSlope) sqrtSlope = a; else break; } for (var r1 = r + 2; r1 < kRadius; r1++) k0[r1] = (kRadius - r1) * (kRadius - r1) * sqrtSlope * sqrtSlope; }
+  var sum; if (kRadius < maxRadius) { sum = k0[0]; for (i = 1; i < kRadius; i++) sum += 2 * k0[i]; } else sum = sigma * Math.sqrt(2 * Math.PI);
+  var rsum = 0.5 + 0.5 * k0[0] / sum; for (i = 0; i < kRadius; i++) { var v = k0[i] / sum; k0[i] = v; rsum -= v; k1[i] = rsum; }
+  return [k0, k1];
+}
+function makeDownscaleKernel(u) { var mid = Math.trunc(u * 3 / 2), k = new Float32Array(3 * u), i, x, v; for (i = 0; i <= Math.trunc(u / 2); i++) { x = i / u; v = fr((0.75 - x * x) / u); k[mid - i] = v; k[mid + i] = v; } for (i = Math.trunc(u / 2) + 1; i < Math.trunc((u * 3 + 1) / 2); i++) { x = i / u; v = fr((0.125 + 0.5 * (x - 1) * (x - 2)) / u); k[mid - i] = v; k[mid + i] = v; } return k; }
+function makeUpscaleKernel(u) { var k = new Float32Array(4 * u), mid = 2 * u, i, x, v; k[0] = 0; for (i = 0; i < u; i++) { x = i / u; v = fr(2 / 3 - x * x * (1 - 0.5 * x)); k[mid + i] = v; k[mid - i] = v; } for (i = u; i < 2 * u; i++) { x = i / u; v = fr((2 - x) * (2 - x) * (2 - x) / 6); k[mid + i] = v; k[mid - i] = v; } return k; }
+function downscaleLine(pixels, cache, kernel, reduceBy, pixel0, unscaled0, length, pointInc, newLength) {
+  var p = pixel0 + pointInc * (unscaled0 - Math.trunc(reduceBy * 3 / 2)), pLast = pixel0 + pointInc * (length - 1);
+  for (var xout = -1; xout <= newLength; xout++) { var sum0 = 0, sum1 = 0, sum2 = 0;
+    for (var x = 0; x < reduceBy; x++, p += pointInc) { var v = pixels[p < pixel0 ? pixel0 : (p > pLast ? pLast : p)]; sum0 = fr(sum0 + fr(v * kernel[x + 2 * reduceBy])); sum1 = fr(sum1 + fr(v * kernel[x + reduceBy])); sum2 = fr(sum2 + fr(v * kernel[x])); }
+    if (xout > 0) cache[xout - 1] = fr(cache[xout - 1] + sum0); if (xout >= 0 && xout < newLength) cache[xout] = fr(cache[xout] + sum1); if (xout + 1 < newLength) cache[xout + 1] = sum2; }
+}
+function upscaleLine(cache, pixels, kernel, reduceBy, pixel0, unscaled0, writeFrom, writeTo, pointInc) {
+  var p = pixel0 + pointInc * writeFrom;
+  for (var xout = writeFrom; xout < writeTo; xout++, p += pointInc) { var q = xout - unscaled0 + reduceBy - 1, xin = Math.trunc(q / reduceBy), x = reduceBy - 1 - q % reduceBy;
+    pixels[p] = fr(fr(fr(fr(cache[xin - 2] * kernel[x]) + fr(cache[xin - 1] * kernel[x + reduceBy])) + fr(cache[xin] * kernel[x + 2 * reduceBy])) + fr(cache[xin + 1] * kernel[x + 3 * reduceBy])); }
+}
+function convolveLine(input, pixels, kernel, readFrom, readTo, writeFrom, writeTo, point0, pointInc) {
+  var length = input.length, first = input[0], last = input[length - 1], kern = kernel[0], kern0 = kern[0], kernSum = kernel[1], kRadius = kern.length, firstPart = kRadius < length ? kRadius : length, p = point0 + writeFrom * pointInc, i = writeFrom, result, k, v;
+  for (; i < firstPart; i++, p += pointInc) { result = fr(input[i] * kern0); result = fr(result + fr(kernSum[i] * first)); if (i + kRadius > length) result = fr(result + fr(kernSum[length - i - 1] * last));
+    for (k = 1; k < kRadius; k++) { v = 0; if (i - k >= 0) v = fr(v + input[i - k]); if (i + k < length) v = fr(v + input[i + k]); result = fr(result + fr(kern[k] * v)); } pixels[p] = result; }
+  var iEndInside = length - kRadius < writeTo ? length - kRadius : writeTo;
+  for (; i < iEndInside; i++, p += pointInc) { result = fr(input[i] * kern0); for (k = 1; k < kRadius; k++) result = fr(result + fr(kern[k] * fr(input[i - k] + input[i + k]))); pixels[p] = result; }
+  for (; i < writeTo; i++, p += pointInc) { result = fr(input[i] * kern0); if (i < kRadius) result = fr(result + fr(kernSum[i] * first)); if (i + kRadius >= length) result = fr(result + fr(kernSum[length - i - 1] * last));
+    for (k = 1; k < kRadius; k++) { v = 0; if (i - k >= 0) v = fr(v + input[i - k]); if (i + k < length) v = fr(v + input[i + k]); result = fr(result + fr(kern[k] * v)); } pixels[p] = result; }
+}
+function blur1Direction(pixels, width, height, sigma, accuracy, xDirection) {
+  var UP = 2, MINS = 4, length = xDirection ? width : height, pointInc = xDirection ? 1 : width, lineInc = xDirection ? width : 1, lineTo = xDirection ? height : width, writeFrom = 0, writeTo = length;
+  var down = sigma > 2 * MINS + 0.5, reduceBy = down ? Math.min(Math.trunc(Math.floor(sigma / MINS)), length) : 1, sigmaGauss = down ? Math.sqrt(sigma * sigma / (reduceBy * reduceBy) - 1 / 3 - 1 / 4) : sigma;
+  var maxLength = down ? Math.trunc((length + reduceBy - 1) / reduceBy) + 2 * (UP + 1) : length, gk = makeGaussianKernel(sigmaGauss, accuracy, maxLength), kRadius = gk[0].length * reduceBy;
+  var readFrom = writeFrom - kRadius < 0 ? 0 : writeFrom - kRadius, readTo = writeTo + kRadius > length ? length : writeTo + kRadius, newLength = down ? Math.trunc((readTo - readFrom + reduceBy - 1) / reduceBy) + 2 * (UP + 1) : length, unscaled0 = readFrom - (UP + 1) * reduceBy;
+  var dk = down ? makeDownscaleKernel(reduceBy) : null, uk = down ? makeUpscaleKernel(reduceBy) : null, cache1 = new Float32Array(newLength), cache2 = down ? new Float32Array(newLength) : null;
+  for (var line = 0; line < lineTo; line++) { var pixel0 = line * lineInc;
+    if (down) { downscaleLine(pixels, cache1, dk, reduceBy, pixel0, unscaled0, length, pointInc, newLength); convolveLine(cache1, cache2, gk, 0, newLength, 1, newLength - 1, 0, 1); upscaleLine(cache2, pixels, uk, reduceBy, pixel0, unscaled0, writeFrom, writeTo, pointInc); }
+    else { var p = pixel0 + readFrom * pointInc; for (var i = readFrom; i < readTo; i++, p += pointInc) cache1[i] = pixels[p]; convolveLine(cache1, pixels, gk, readFrom, readTo, writeFrom, writeTo, pixel0, pointInc); } }
+}
+/* values : entiers (8 ou 16 bits) ou flottants ; maxv : 255, 65535, ou 0 pour une image flottante (pas d'arrondi) */
+G.blur = function (values, w, h, sigma, maxv) {
+  var px = Float32Array.from(values), acc = maxv === 255 ? 0.002 : 0.0002;
+  if (sigma > 0) { blur1Direction(px, w, h, sigma, acc, true); blur1Direction(px, w, h, sigma, acc, false); }
+  if (maxv) for (var i = 0; i < px.length; i++) { var v = fr(px[i] + 0.5); if (v < 0) v = 0; if (v > maxv) v = maxv; px[i] = Math.trunc(v); }
+  return px;
+};
+/* « Unsharp Mask » d'ImageJ : flou gaussien de précision 0,01 puis (image - poids * flou) / (1 - poids) en flottant simple précision */
+G.unsharp = function (values, w, h, sigma, weight, maxv) { var px = Float32Array.from(values), snap = Float32Array.from(values), wt = fr(weight), den = fr(1 - wt), i, v;
+  if (sigma > 0) { blur1Direction(px, w, h, sigma, 0.01, true); blur1Direction(px, w, h, sigma, 0.01, false); }
+  for (i = 0; i < px.length; i++) px[i] = fr(fr(snap[i] - fr(wt * px[i])) / den);
+  if (maxv) for (i = 0; i < px.length; i++) { v = fr(px[i] + 0.5); if (v < 0) v = 0; if (v > maxv) v = maxv; px[i] = Math.trunc(v); }
+  return px; };
+/* filtres de rang d'ImageJ (RankFilters) : noyau circulaire, bords prolongés par le pixel le plus proche ; type 'mean' ou 'median' */
+function lineRadii(radius) { if (radius >= 1.5 && radius < 1.75) radius = 1.75; else if (radius >= 2.5 && radius < 2.85) radius = 2.85; var r2 = Math.trunc(radius * radius) + 1, kr = Math.trunc(Math.sqrt(r2 + 1e-10)), rows = [];
+  for (var y = -kr; y <= kr; y++) rows.push(y === 0 ? kr : Math.trunc(Math.sqrt(r2 - y * y + 1e-10))); return { kr: kr, dx: rows }; }
+G.rank = function (values, w, h, radius, type, maxv) { var K = lineRadii(radius), kr = K.kr, n = 0, out = new Float32Array(values.length), x, y, ky, kx, v; K.dx.forEach(function (d) { n += 2 * d + 1; });
+  var pw = w + 2 * kr, ph = h + 2 * kr, pad = new Float32Array(pw * ph); for (y = 0; y < ph; y++) { var sy = y - kr < 0 ? 0 : y - kr >= h ? h - 1 : y - kr; for (x = 0; x < pw; x++) { var sx = x - kr < 0 ? 0 : x - kr >= w ? w - 1 : x - kr; pad[y * pw + x] = values[sy * w + sx]; } }
+  var buf = new Float32Array(n), half = n >> 1;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var c = 0, s = 0; for (ky = -kr; ky <= kr; ky++) { var d = K.dx[ky + kr], o = (y + kr + ky) * pw + x + kr; if (type === 'mean') for (kx = -d; kx <= d; kx++) s += pad[o + kx]; else for (kx = -d; kx <= d; kx++) buf[c++] = pad[o + kx]; }
+    if (type === 'mean') v = fr(s / n); else { buf.sort(); v = buf[half]; } if (maxv) { v = Math.trunc(fr(v + 0.5)); if (v > maxv) v = maxv; } out[y * w + x] = v; }
+  return out; };
+/* morphologie binaire d'ImageJ (count = 1, bords non complétés) ; mask 0/1 */
+function pass(mask, w, h, erode) { var out = new Uint8Array(mask.length), x, y, p, dx, dy, hit;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { p = y * w + x;
+    if (erode) { if (!mask[p]) continue; hit = false; for (dy = -1; dy <= 1 && !hit; dy++) for (dx = -1; dx <= 1; dx++) { var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h || !mask[yy * w + xx]) { hit = true; break; } } out[p] = hit ? 0 : 1; }
+    else { if (mask[p]) { out[p] = 1; continue; } hit = false; for (dy = -1; dy <= 1 && !hit; dy++) for (dx = -1; dx <= 1; dx++) { var x2 = x + dx, y2 = y + dy; if (x2 >= 0 && y2 >= 0 && x2 < w && y2 < h && mask[y2 * w + x2]) { hit = true; break; } } out[p] = hit ? 1 : 0; } }
+  return out; }
+G.morph = function (mask, w, h, mode, n) { var m = mask, i; n = n || 1; var it = function (e) { for (i = 0; i < n; i++) m = pass(m, w, h, e); };
+  if (mode === 'erode') it(true); else if (mode === 'dilate') it(false); else if (mode === 'open') { it(true); it(false); } else if (mode === 'close') { it(false); it(true); } return m; };
+root.IJG = G; if (typeof module !== 'undefined' && module.exports) module.exports = G;
 })(typeof self !== 'undefined' ? self : global);
 /* conversion 8 bits d'ImageJ : (int)((v-min)*256/(max-min+1)+0.5) pour les entiers, (r+g+b)/3 pour la couleur */
 (function (root) {

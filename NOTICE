@@ -16,3 +16,5 @@ Cellpose : seul l'algorithme de reconstruction des masques (Stringer et al., Nat
 QuPath (GPL-3) : aucun code repris, interopérabilité par fichiers GeoJSON uniquement.
 
 Portages ImageJ (lumen/src/ijport.js) : traduction en JavaScript de code d'ImageJ 1.x (domaine public, Wayne Rasband et contributeurs, NIH) : AutoThresholder (méthodes de G. Landini et auteurs cités dans le source), BackgroundSubtracter (rolling ball de Sternberg, code de M. Castle, K. Schulz, M. Schmid), EDM et MaximumFinder (M. Schmid), ParticleAnalyzer, Wand, PolygonRoi, EllipseFitter (B. Rodieck), Roi.getFeretValues. Aucun code de Fiji ou de QuPath (GPL) n'est repris.
+
+v1.0 : ijport.js reprend aussi GaussianBlur (M. Schmid), RankFilters (M. Schmid), UnsharpMask et la morphologie binaire de ByteProcessor d'ImageJ 1.x (domaine public). Le moteur de scripts (script.js), la déconvolution et l'analyse FRAP (sci.js) et les lecteurs de formats (formats2.js) sont du code propre à LUMEN, écrit d'après les spécifications publiques des formats et les algorithmes publiés (Richardson 1972, Lucy 1974 ; Phair et Misteli 2000).

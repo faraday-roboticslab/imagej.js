@@ -7,7 +7,9 @@ var THR_M = [['otsu', 'Otsu (auto)'], ['li', 'Li (auto)'], ['triangle', 'Triangl
 var OPS = {
   channel: { name: 'Canal', cat: 'prep', defs: { ch: 'gray', conv: 'lumen' }, ui: [{ k: 'ch', t: 'sel', l: 'Canal', o: [['gray', 'Gris (luminance)'], ['r', 'Rouge'], ['g', 'Vert'], ['b', 'Bleu']] }, { k: 'conv', t: 'sel', l: 'Conversion', o: [['lumen', 'LUMEN (précision native)'], ['ij', 'ImageJ 8 bits (= Fiji)']] }] },
   background: { name: 'Aplatir le fond', cat: 'prep', defs: { radius: 40, method: 'flat', bg: 'dark' }, ui: [{ k: 'method', t: 'sel', l: 'Méthode', o: [['flat', 'LUMEN (fond flou)'], ['ij', 'Rolling ball ImageJ']], rebuild: true }, { k: 'radius', t: 'rng', l: 'Rayon', min: 5, max: 200, step: 1, u: ' px' }, { k: 'bg', t: 'sel', l: 'Fond', o: [['dark', 'Sombre'], ['light', 'Clair']], show: function (s) { return s.method === 'ij'; } }] },
-  blur: { name: 'Flou gaussien', cat: 'prep', defs: { sigma: 1 }, ui: [{ k: 'sigma', t: 'rng', l: 'Sigma', min: 0.5, max: 10, step: 0.5, u: ' px' }] },
+  blur: { name: 'Flou gaussien', cat: 'prep', defs: { sigma: 1, mode: 'lumen' }, ui: [{ k: 'mode', t: 'sel', l: 'Méthode', o: [['lumen', 'LUMEN'], ['ij', 'Gaussian Blur ImageJ']] }, { k: 'sigma', t: 'rng', l: 'Sigma', min: 0.5, max: 10, step: 0.5, u: ' px' }] },
+  filter: { name: 'Filtre (médian, moyen, netteté)', cat: 'prep', defs: { kind: 'median', radius: 2, weight: 0.6 }, ui: [{ k: 'kind', t: 'sel', l: 'Filtre', o: [['median', 'Médian (ImageJ)'], ['mean', 'Moyen (ImageJ)'], ['unsharp', 'Netteté : Unsharp Mask (ImageJ)']], rebuild: true }, { k: 'radius', t: 'rng', l: 'Rayon', min: 0.5, max: 15, step: 0.5, u: ' px' }, { k: 'weight', t: 'rng', l: 'Poids du masque', min: 0.1, max: 0.9, step: 0.05, u: '', show: function (s) { return s.kind === 'unsharp'; } }] },
+  deconv: { name: 'Déconvolution (Richardson-Lucy)', cat: 'prep', defs: { psf: 'sigma', sigma: 1.5, na: 1.4, lambda: 520, iter: 20 }, ui: [{ k: 'psf', t: 'sel', l: 'PSF', o: [['sigma', 'Gaussienne (sigma en px)'], ['optique', 'Calculée depuis l\'optique']], rebuild: true }, { k: 'sigma', t: 'rng', l: 'Sigma', min: 0.5, max: 8, step: 0.1, u: ' px', show: function (s) { return s.psf !== 'optique'; } }, { k: 'na', t: 'num', l: 'Ouverture num. (NA)', min: 0.05, show: function (s) { return s.psf === 'optique'; } }, { k: 'lambda', t: 'num', l: 'Émission (nm)', min: 200, show: function (s) { return s.psf === 'optique'; } }, { k: 'iter', t: 'rng', l: 'Itérations', min: 1, max: 100, step: 1, u: '' }] },
   bc: { name: 'Luminosité / contraste', cat: 'prep', defs: { b: 0, c: 1 }, ui: [{ k: 'b', t: 'rng', l: 'Luminosité', min: -100, max: 100, step: 1, u: '' }, { k: 'c', t: 'rng', l: 'Contraste', min: 0.2, max: 4, step: 0.05, u: '×' }] },
   invert: { name: 'Inverser', cat: 'prep', defs: {}, ui: [] },
   threshold: { name: 'Seuillage', cat: 'seg', defs: { method: 'otsu', value: 128, radius: 25, offset: 5, objects: 'bright' }, ui: [
@@ -16,7 +18,8 @@ var OPS = {
     { k: 'radius', t: 'rng', l: 'Voisinage', min: 3, max: 100, step: 1, u: ' px', show: function (s) { return s.method === 'adaptive'; } },
     { k: 'offset', t: 'rng', l: 'Décalage', min: 0, max: 50, step: 1, u: '', show: function (s) { return s.method === 'adaptive'; } },
     { k: 'objects', t: 'sel', l: 'Objets', o: [['bright', 'Clairs sur fond sombre'], ['dark', 'Sombres sur fond clair']] }] },
-  morph: { name: 'Morphologie', cat: 'morph', defs: { mode: 'open', n: 1 }, ui: [
+  morph: { name: 'Morphologie', cat: 'morph', defs: { mode: 'open', n: 1, impl: 'lumen' }, ui: [
+    { k: 'impl', t: 'sel', l: 'Méthode', o: [['lumen', 'LUMEN'], ['ij', 'Binaire ImageJ']] },
     { k: 'mode', t: 'sel', l: 'Opération', o: [['open', 'Ouverture'], ['close', 'Fermeture'], ['erode', 'Érosion'], ['dilate', 'Dilatation']] },
     { k: 'n', t: 'rng', l: 'Itérations', min: 1, max: 10, step: 1, u: '' }] },
   fill: { name: 'Remplir les trous', cat: 'morph', defs: {}, ui: [] },
@@ -54,6 +57,7 @@ OPS.onnx = { name: 'Segmentation IA (ONNX)', cat: 'plug', defs: { model: '', sha
   { k: 'prob', t: 'rng', l: 'Seuil de probabilité', min: 0.05, max: 0.95, step: 0.05, u: '' }],
   fields: [{ k: 'model', t: 'str', max: 120 }, { k: 'sha', t: 'str', max: 16 }] };
 OPS.pycode = { name: 'Étape Python (code)', cat: 'plug', defs: { code: '' }, ui: [], custom: function (st, card) { pyUI(st, card); }, fields: [{ k: 'code', t: 'str', max: 100000 }], code: true };
+OPS.script = { name: 'Script (IJM, Groovy, Jython)', cat: 'plug', defs: { lang: 'ijm', code: '' }, ui: [], custom: function (st, card) { scriptUI(st, card); }, fields: [{ k: 'code', t: 'str', max: 200000 }, { k: 'lang', t: 'str', max: 8 }], code: true };
 function S(op, over) { return Object.assign({ op: op, on: true }, JSON.parse(JSON.stringify(OPS[op].defs)), over || {}); }
 var PRESETS = {
   nuclei: function () { return [S('channel'), S('background'), S('blur'), S('threshold'), S('fill'), S('watershed'), S('analyze')]; },
@@ -78,13 +82,18 @@ async function runJS(img, pl) {
   var w = img.w, ht = img.h;
   var base = function (ch) { return img.raw ? C.fromRaw(img.raw, img.maxv, img.minv || 0) : C.toChannel(img.rgba, w, ht, ch); };
   var gray = base('gray'), meas = gray, mask = null, hs = null, thr = null, particles = null, info = [], warn = [];
+  var si0 = function (i) { for (var q = 0; q < i; q++) { var s0 = pl.steps[q]; if (s0.on === false) continue; if (s0.op !== 'channel' || s0.conv === 'ij') return false; } return true; }; /* vrai si l'image est encore l'originale */
   var stepFn = async function (st, i) {
     if (st.on === false) { info[i] = null; return; }
     var need = function () { if (!mask) { warn.push('Étape ' + (i + 1) + ' : seuillage requis avant'); info[i] = { text: 'ignoré' }; return false; } return true; };
     switch (st.op) {
       case 'channel': gray = st.conv === 'ij' ? (img.raw ? IJ8.fromRaw(img.raw) : IJ8.fromRGBA(img.rgba, w * ht, st.ch)) : base(st.ch); meas = gray; mask = null; if (st.conv === 'ij') info[i] = { text: '8 bits ImageJ' }; break;
       case 'background': if (st.method === 'ij') { gray = IJB.subtract(IJ8.ints(gray), w, ht, st.radius, 255, { light: st.bg === 'light' }); info[i] = { text: 'rolling ball ImageJ' }; } else gray = C.flatten(gray, w, ht, st.radius); mask = null; break;
-      case 'blur': gray = C.blur(gray, w, ht, st.sigma); mask = null; break;
+      case 'blur': gray = st.mode === 'ij' ? IJG.blur(IJ8.ints(gray), w, ht, st.sigma, 255) : C.blur(gray, w, ht, st.sigma); mask = null; break;
+      case 'filter': { var g8 = IJ8.ints(gray); gray = st.kind === 'unsharp' ? IJG.unsharp(g8, w, ht, st.radius, st.weight, 255) : IJG.rank(g8, w, ht, st.radius, st.kind, 255); mask = null; info[i] = { text: st.kind === 'unsharp' ? 'Unsharp Mask ImageJ' : st.kind === 'mean' ? 'moyen ImageJ' : 'médian ImageJ' }; break; }
+      case 'deconv': { var sg = st.sigma; if (st.psf === 'optique') { if (P.scale && /^(µm|um|nm|mm)$/.test(P.scale.unit)) { var nmpx = (P.scale.unit === 'nm' ? 1 : P.scale.unit === 'mm' ? 1e6 : 1000) / P.scale.ppu; sg = SCI.psfSigma(st.na, st.lambda, nmpx).xy; } else warn.push('Étape ' + (i + 1) + ' : calibrez l\'image (µm) pour calculer la PSF depuis l\'optique ; sigma manuel utilisé'); }
+        sg = Math.max(0.3, Math.min(12, sg)); var dn = new Float64Array(gray.length), dq; for (dq = 0; dq < dn.length; dq++) dn[dq] = Math.max(0, gray[dq]) / 255; var de = SCI.deconvolve(dn, [w, ht], SCI.gaussPSF(sg), st.iter); gray = new Float32Array(de.length); for (dq = 0; dq < de.length; dq++) gray[dq] = de[dq] * 255; mask = null; info[i] = { text: 'sigma ' + sg.toFixed(2) + ' px, ' + st.iter + ' itérations' }; break; }
+      case 'script': { var sr = await runScriptStep(st, i, img, gray, w, ht, si0(i)); if (sr.error) { warn.push('Étape ' + (i + 1) + ' : ' + sr.error); info[i] = { text: 'erreur' }; break; } gray = sr.gray; meas = sr.gray; mask = sr.mask; hs = C.hist(gray); thr = mask ? { t: null, otsu: C.otsu(hs), objects: 'bright' } : null; if (sr.particles) particles = { rows: sr.particles.rows, labels: sr.particles.labels, summary: C.summary(sr.particles.rows, w, ht) }; info[i] = { text: sr.text }; break; }
       case 'bc': gray = C.brightnessContrast(gray, st.b, st.c); mask = null; break;
       case 'invert': gray = C.invert(gray); mask = null; break;
       case 'threshold':
@@ -98,7 +107,7 @@ async function runJS(img, pl) {
           for (q = 0; q < mask.length; q++) cnt += mask[q]; info[i] = { T: t, text: 'T = ' + t + ' (' + (cnt / mask.length * 100).toFixed(1) + ' %)' };
         }
         break;
-      case 'morph': if (need()) mask = C.morph(mask, w, ht, st.mode, st.n); break;
+      case 'morph': if (need()) mask = st.impl === 'ij' ? IJG.morph(mask, w, ht, st.mode, st.n) : C.morph(mask, w, ht, st.mode, st.n); break;
       case 'fill': if (need()) mask = C.fillHoles(mask, w, ht); break;
       case 'watershed': if (need()) { if (st.mode === 'ij') { mask = IJW.watershed(mask, w, ht); info[i] = { text: 'watershed ImageJ' }; } else { var ws = C.watershed(mask, w, ht, st.sep, st.tol); mask = ws.mask; info[i] = { text: ws.seeds + ' germes' }; } } break;
       case 'plugin': {
@@ -145,7 +154,7 @@ async function runJS(img, pl) {
   return { gray: gray, mask: mask, hist: hs, thr: thr, particles: particles, info: info, warn: warn, engine: 'js' };
 }
 async function execute(img, pl) {
-  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose' || s.conv === 'ij' || s.mode === 'ij' || s.method === 'ij' || /^ij_/.test(s.method || '')); });
+  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose' || s.op === 'script' || s.op === 'deconv' || s.op === 'filter' || s.impl === 'ij' || s.conv === 'ij' || s.mode === 'ij' || s.method === 'ij' || /^ij_/.test(s.method || '')); });
   if (E.mode === 'py' && E.ready && !needJS) {
     try { await new Promise(function (r) { setTimeout(r, 0); }); return E.run(img, pl.steps); }
     catch (e) { setEngine('js'); toast('Python indisponible (' + String(e.message || e).slice(0, 60) + ') : retour au moteur JS'); }
@@ -415,6 +424,9 @@ var DESC = {
   },
   morph: function (s, L) { var m = { open: ['ouverture', 'opening'], close: ['fermeture', 'closing'], erode: ['érosion', 'erosion'], dilate: ['dilatation', 'dilation'] }[s.mode]; return L(m[0] + ' morphologique (' + s.n + ' itération(s), voisinage 3×3)', 'morphological ' + m[1] + ' (' + s.n + ' iteration(s), 3×3 neighbourhood)'); },
   fill: function (s, L) { return L('remplissage des trous', 'hole filling'); },
+  filter: function (s, L) { return s.kind === 'unsharp' ? L('renforcement de la netteté (Unsharp Mask d\'ImageJ, sigma ' + s.radius + ' px, poids ' + s.weight + ')', 'sharpening (ImageJ Unsharp Mask, sigma ' + s.radius + ' px, weight ' + s.weight + ')') : L('filtre ' + (s.kind === 'mean' ? 'moyen' : 'médian') + ' (implémentation d\'ImageJ, rayon ' + s.radius + ' px)', (s.kind === 'mean' ? 'mean' : 'median') + ' filter (ImageJ implementation, radius ' + s.radius + ' px)'); },
+  deconv: function (s, L, inf) { return L('déconvolution de Richardson-Lucy (' + s.iter + ' itérations, PSF gaussienne, ' + (inf && inf.text ? inf.text.split(',')[0] : 'sigma ' + s.sigma + ' px') + ', bords prolongés par réflexion)', 'Richardson-Lucy deconvolution (' + s.iter + ' iterations, Gaussian PSF, ' + (inf && inf.text ? inf.text.split(',')[0] : 'sigma ' + s.sigma + ' px') + ', reflected borders)'); },
+  script: function (s, L) { var n = { ijm: 'macro ImageJ (IJM)', groovy: 'script Groovy', jython: 'script Jython' }[s.lang] || 'script'; return L(n + ' exécuté par le moteur de scripts de LUMEN (code consigné dans le JSON du pipeline)', n + ' run by the LUMEN script engine (code recorded in the pipeline JSON)'); },
   watershed: function (s, L) { if (s.mode === 'ij') return L('séparation des objets contigus par le watershed binaire d\'ImageJ (carte de distance euclidienne, tolérance 0,5)', 'splitting of touching objects with the ImageJ binary watershed (Euclidean distance map, tolerance 0.5)'); return L('séparation des objets contigus par watershed sur carte de distance (distance minimale entre centres ' + s.sep + ' px, tolérance de fusion ' + s.tol + ' px)', 'splitting of touching objects by distance-map watershed (minimum centre distance ' + s.sep + ' px, merge tolerance ' + s.tol + ' px)'); },
   plugin: function (s, L) { return L('plugin JavaScript « ' + s.pid + ' » (empreinte du code ' + s.hash + ', paramètres ' + JSON.stringify(s.params) + ')', 'JavaScript plugin "' + s.pid + '" (code fingerprint ' + s.hash + ', parameters ' + JSON.stringify(s.params) + ')'); },
   cellpose: function (s, L) { return L('segmentation des cellules par Cellpose (Stringer et al., Nat. Methods 2021 ; modèle ' + s.model + ', empreinte ' + s.sha + ', exécuté par ONNX Runtime Web ; diamètre ' + s.diam + ' px, seuil de probabilité ' + s.cellprob + ', tolérance sur les flux ' + s.flow + ' ; reconstruction des masques à partir des flux réimplémentée en JavaScript)', 'cell segmentation with Cellpose (Stringer et al., Nat. Methods 2021; model ' + s.model + ', fingerprint ' + s.sha + ', run with ONNX Runtime Web; diameter ' + s.diam + ' px, cell probability threshold ' + s.cellprob + ', flow threshold ' + s.flow + '; mask reconstruction from flows reimplemented in JavaScript)'); },
@@ -735,11 +747,15 @@ var CMP = {
     ['Images 16 bits natives (plage et unités d\'origine)', [Y, Y, Y, Y, Y, Y, Y]],
     ['Images 32 bits en virgule flottante', [Y, Y, Y, Y, Y, Y, Y]],
     ['Algorithmes ImageJ de référence, résultats identiques (17 seuils, rolling ball, watershed, Analyze Particles)', [Y, Y, N, M, N, N, Y]],
+    ['Macros ImageJ (IJM) et scripts Groovy / Jython pilotés par IJ.run', [Y, Y, N, M, N, N, Y]],
+    ['Déconvolution (Richardson-Lucy 2D et 3D)', [M, M, N, N, M, N, Y]],
+    ['Analyse FRAP intégrée (courbe, fraction mobile, t½)', [M, M, N, N, N, N, Y]],
     ['Validé sur de vraies images de microscopie', [Y, M, Y, Y, Y, Y, Y]],
     ['g', 'Formats et échelle'],
     ['Zeiss CZI, Leica LIF, Nikon ND2 natifs', [Y, M, Y, Y, M, M, Y]],
     ['OME-Zarr v2 et v3 (Blosc, zstd, sharding)', [M, M, M, Y, Y, M, Y]],
     ['Lames entières (SVS, TIFF pyramidal, OME-Zarr)', [M, N, N, Y, M, N, Y]],
+    ['MRC, DM3/DM4, DICOM, NIfTI, FITS, NRRD, STK, SPE, NPY, import brut', [Y, M, M, M, M, M, Y]],
     ['Plus de 150 formats (Bio-Formats complet)', [Y, M, Y, Y, M, M, N]],
     ['g', 'Écosystème'],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
@@ -791,7 +807,7 @@ $('#engBadge').onclick = engineModal;
 /* ================= onglets, interactions ================= */
 function showTab(t) { $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
 $$('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
-function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
+function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson,.stk,.mrc,.mrcs,.rec,.map,.dv,.nrrd,.fits,.fit,.nii,.gz,.dm3,.dm4,.dcm,.spe,.npy,.pgm,.ppm,.ijm,.groovy,.py', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
 $('#drop').onclick = openFiles; $('#heroDrop').onclick = openFiles; $('#heroDrop').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') openFiles(); }; $('#bHeroOpen').onclick = openFiles; $('#bHero3D').onclick = function () { loadDemo3D(); }; $('#b3D').onclick = function () { view3D(); }; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
 ['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); document.body.classList.add('dragging'); }); });
 ['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); document.body.classList.remove('dragging'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
@@ -933,7 +949,7 @@ X.menus([
     { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧊 Pile 3D de démo (rendu volumétrique)', fn: function () { loadDemo3D(); } }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
     { label: 'Copier les particules (TSV)', fn: function () { copyParticles('\t', 'TSV'); } }, { label: 'Copier les particules (CSV)', fn: function () { copyParticles(',', 'CSV'); } },
     { label: 'Copier les résultats du lot', fn: function () { if (state.batch) X.copy(toTable(state.batch, '\t')); else toast('Lancez d\'abord le lot'); } }, { sep: 1 },
-    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '📥 Importer des objets QuPath (GeoJSON)…', fn: pickGeoJSON }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
+    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '📥 Importer des objets QuPath (GeoJSON)…', fn: pickGeoJSON }, { label: '🧱 Importer un fichier brut (RAW)…', fn: rawImport }, { label: '📜 Ouvrir un script (IJM, Groovy, Jython)…', fn: openScriptFile }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
     { label: '📄 Rapport reproductible…', fn: function () { $('#bReport').click(); } }] ; } },
   { label: 'Édition', items: function () { return [
     { label: '↶ Annuler', key: 'Ctrl+Z', fn: function () { goHist(-1); }, disabled: function () { return hIdx <= 0; } }, { label: '↷ Rétablir', key: 'Ctrl+Y', fn: function () { goHist(1); }, disabled: function () { return hIdx >= hist.length - 1; } }, { sep: 1 },
@@ -945,7 +961,7 @@ X.menus([
     { label: '🎯 Calibrer l\'échelle', key: 'C', fn: function () { setTool('calib'); toast('Tracez un trait sur une longueur connue'); } }]; } },
   { label: 'Traiter', items: function () { var it = [{ head: 'Ajouter une étape' }]; Object.keys(OPS).forEach(function (k) { it.push({ label: OPS[k].name, fn: function () { P.steps.push(S(k)); renderSteps(); schedule(); } }); }); return it; } },
   { label: 'Analyser', items: function () { return [
-    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🛰️ Suivre les objets dans le temps', fn: trackObjects }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 StarDist (noyaux, modèle fourni)', fn: function () { loadPreset('stardist'); } }, { label: '🧠 Cellpose (votre modèle ONNX)', fn: function () { P.steps = [S('channel'), S('cellpose'), S('analyze', { minArea: 15 })]; renderSteps(); schedule(); cellposeHelp(); } }, { label: '🧠 Charger un autre modèle ONNX…', fn: pickOnnx }, { label: '🧊 Vue 3D de la pile', fn: view3D }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
+    { label: '🏭 Lancer le lot', fn: runBatch }, { label: '🔢 Compter chaque plan de la pile', fn: stackCounts }, { label: '🛰️ Suivre les objets dans le temps', fn: trackObjects }, { label: '🧊 Analyse 3D de la pile', fn: analyze3D }, { label: '📉 Analyse FRAP (série temporelle)', fn: frapOpen }, { label: '🔬 Déconvolution 3D de la pile', fn: deconv3D }, { label: '📜 Nouveau script (IJM, Groovy, Jython)', fn: newScript }, { label: '🧩 Ajouter un plugin JavaScript…', fn: pluginModal }, { label: '🧠 StarDist (noyaux, modèle fourni)', fn: function () { loadPreset('stardist'); } }, { label: '🧠 Cellpose (votre modèle ONNX)', fn: function () { P.steps = [S('channel'), S('cellpose'), S('analyze', { minArea: 15 })]; renderSteps(); schedule(); cellposeHelp(); } }, { label: '🧠 Charger un autre modèle ONNX…', fn: pickOnnx }, { label: '🧊 Vue 3D de la pile', fn: view3D }, { label: '🧐 Tester la robustesse du seuil', fn: function () { showTab('qc'); runSweep(); } }, { sep: 1 },
     { label: '🖱️ Compter à la main', key: 'N', fn: function () { setTool('count'); showTab('qc'); } }, { label: '🕶️ Mode aveugle', fn: function () { $('#chkBlind').checked = !state.blind; $('#chkBlind').onchange.call($('#chkBlind')); }, check: function () { return state.blind; } }, { sep: 1 },
     { label: '📏 Mesurer une distance', key: 'M', fn: function () { setTool('measure'); } }]; } },
   { label: 'Pipeline', items: function () { return [

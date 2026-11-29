@@ -22,6 +22,24 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 ## Lien avec ImageJ.JS
 Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=...` avec l'équivalent ImageJ du pipeline. Avec le préréglage « Compatibilité Fiji » (toutes les étapes en mode ImageJ) l'équivalence est **exacte**. Avec les étapes propres à LUMEN elle reste approximative.
 
+## Scripts, déconvolution, FRAP, formats (v1.0)
+| Fonction | Contrôle | Résultat |
+|---|---|---|
+| Macros ImageJ (IJM) | 5 macros × 5 images, LUMEN vs vrai ImageJ | même journal et même table 25 / 25 |
+| Groovy, Jython (via `IJ.run`) | même analyse que la macro équivalente | résultats identiques (non rejoués dans Fiji) |
+| Gaussian Blur, Median, Mean, Unsharp Mask, morphologie binaire | 103 cas vs ImageJ | 0 pixel différent |
+| Richardson-Lucy 2D et 3D | vs scikit-image | écart max 1e-14 |
+| FRAP | vs SciPy `curve_fit` (série synthétique) | paramètres à 1e-5 près, fraction mobile retrouvée à 0,006 près |
+| DM3/DM4, MRC, DICOM, NIfTI, FITS, NRRD, STK, SPE, NPY, PGM/PPM, brut | 26 fichiers vs lecteurs Python | 0 valeur différente |
+
+Limites : les scripts travaillent sur l'image ouverte (pas d'accès aux dossiers) ; Groovy et Jython couvrent les scripts pilotés par `IJ.run`, pas l'API Java d'ImageJ ; Jython charge Pyodide ; DICOM compressé, NIfTI-2, ICS, LSM, OIB, IMS et VSI ne sont pas lus nativement.
+
+```bash
+node testscript.js      # moteur de scripts contre le vrai ImageJ
+python3 fixtures/make_sci_refs.py && node testsci.js                 # déconvolution et FRAP
+sh fixtures/fetch_real_data.sh && python3 fixtures/make_format2_refs.py && node testformats2.js
+```
+
 ## Mode ImageJ identique (v0.9)
 `src/ijport.js` porte ligne à ligne quatre algorithmes d'ImageJ 1.x (domaine public). Chacun est comparé aux sorties du vrai ImageJ (`node tests/testij.js`, références dans `tests/fixtures/ijref`, régénérables avec les macros `.ijm` et `ThrRef.java` jointes).
 

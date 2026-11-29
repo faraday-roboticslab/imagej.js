@@ -4,6 +4,7 @@ from playwright.async_api import async_playwright
 IMGS=['heart8','kidney8','coins','dsb','heart16','cell16']; OUT='/tmp/port/chain'; IJ='/tmp/ij/src/ij.jar'
 VARS={'fiji':None,
  'triangle_sans_fond':[{'op':'channel','conv':'ij'},{'op':'threshold','method':'ij_Triangle'},{'op':'watershed','mode':'ij'},{'op':'analyze','mode':'ij','minArea':0,'edges':False}],
+ 'filtres_ij':[{'op':'channel','conv':'ij'},{'op':'filter','kind':'median','radius':2},{'op':'filter','kind':'unsharp','radius':2,'weight':0.5},{'op':'blur','mode':'ij','sigma':1.5},{'op':'filter','kind':'mean','radius':1},{'op':'threshold','method':'ij_Huang'},{'op':'morph','impl':'ij','mode':'open','n':2},{'op':'morph','impl':'ij','mode':'close','n':1},{'op':'fill'},{'op':'analyze','mode':'ij','minArea':15,'edges':True}],
  'li_fond20_circ':[{'op':'channel','conv':'ij'},{'op':'background','method':'ij','radius':20},{'op':'threshold','method':'ij_Li'},{'op':'fill'},{'op':'analyze','mode':'ij','minArea':50,'maxArea':3000,'minCirc':0.5,'edges':True}]}
 MAP={'Area':'area','Mean':'mean','X':'x','Y':'y','Perim.':'perim','Circ.':'circ','Major':'major','Minor':'minor','Angle':'angle','AR':'ar','Round':'round','Solidity':'solidity','Feret':'feret','MinFeret':'minFeret','RawIntDen':'rawInt'}
 async def main():

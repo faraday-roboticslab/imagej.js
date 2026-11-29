@@ -138,9 +138,11 @@ async function addFiles(files) {
       if (/\.(czi|lif|nd2)$/i.test(f.name)) { n += await openNative(f); continue; }
       if (/\.(svs|ndpi|scn|bif|qptiff)$/i.test(f.name) || (tiff && (f.size > 60e6))) { if (await maybeSlide(f)) continue; }
       if (/\.(oib|oif|lsm|vsi|mrxs|ims|lei|zvi)$/i.test(f.name)) { bioFormats(f.name); continue; }
+      if (/\.(ijm|groovy|py|jy)$/i.test(f.name)) { loadScript(f.name, await f.text()); continue; }
+      if (new RegExp('\\.(' + IO.formats.EXT2.join('|').replace(/\./g, '\\.') + ')$', 'i').test(f.name)) { addFromTiff(f.name, IO.formats.read2(await f.arrayBuffer(), f.name)); n++; continue; }
       if (/\.js$/i.test(f.name)) { var src = await f.text(); await addPlugin(src, true); continue; }
       if (tiff) addFromTiff(f.name, IO.readTiff(await f.arrayBuffer(), {}));
-      else { var im = await decodeBitmap(f); addImage(f.name, im.w, im.h, im.rgba, { jpeg: /\.jpe?g$/i.test(f.name) || f.type === 'image/jpeg' }); }
+      else { var im; try { im = await decodeBitmap(f); } catch (eb) { var bb = await f.arrayBuffer(); if (IO.formats.sniff2(bb, f.name)) { addFromTiff(f.name, IO.formats.read2(bb, f.name)); n++; continue; } throw new Error('format non reconnu ; pour un fichier sans en-tête : menu Fichier > Importer un fichier brut'); } addImage(f.name, im.w, im.h, im.rgba, { jpeg: /\.jpe?g$/i.test(f.name) || f.type === 'image/jpeg' }); }
       n++;
     } catch (e) { toast('Lecture impossible : ' + f.name + ' (' + String(e.message || e).slice(0, 90) + ')'); }
   }
