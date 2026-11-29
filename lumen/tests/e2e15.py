@@ -6,7 +6,7 @@ async def f2js(pg,path,var,name=None):
     await pg.evaluate("a=>{const bin=Uint8Array.from(atob(a[0]),c=>c.charCodeAt(0));window[a[1]]=new File([bin],a[2]);}",[b64,var,name or os.path.basename(path)])
 async def main():
     async with async_playwright() as p:
-        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox']); pg=await (await b.new_context(viewport={'width':1500,'height':950})).new_page(); errs=[]; ok=True
+        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']); pg=await (await b.new_context(viewport={'width':1500,'height':950})).new_page(); errs=[]; ok=True
         pg.on('pageerror',lambda e:errs.append(str(e)))
         await pg.goto('http://localhost:8788/index.html'); await pg.wait_for_timeout(600)
         await pg.evaluate("LUMEN.loadRealDemo()"); await pg.wait_for_timeout(1500)
@@ -25,8 +25,10 @@ async def main():
         # 3. vue 3D sur la pile réelle
         await f2js(pg,'/tmp/trk/nuclei3d.tif','__t'); await pg.evaluate("LUMEN.addFiles([window.__t])"); await pg.wait_for_timeout(1000)
         await pg.evaluate("LX3.view3D()"); await pg.wait_for_timeout(500)
-        v=await pg.evaluate("()=>{const s=LUMEN.state.view3d,c=s.canvas,d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=1;i<d.length;i+=4)if(d[i]>40)n++;const a=n;s.ang.a+=1.2;s.draw();const d2=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let df=0;for(let i=1;i<d.length;i+=4)if(Math.abs(d[i]-d2[i])>30)df++;return [s.dims,c.width,a,df]}")
-        g=v[2]>500 and v[3]>200; ok&=g; print('PASS' if g else 'FAIL','vue 3D : volume',v[0],'pixels éclairés',v[2],'pixels modifiés par la rotation',v[3]); await pg.screenshot(path='t15_3d.png'); await pg.click('#mAct button:last-child')
+        q="()=>{const s=LUMEN.state.view3d,c=document.createElement('canvas');c.width=s.canvas.width;c.height=s.canvas.height;const g=c.getContext('2d');g.drawImage(s.canvas,0,0);return Array.from(g.getImageData(0,0,c.width,c.height).data.filter((_,i)=>i%4===1))}"
+        d0=np.array(await pg.evaluate(q)); await pg.evaluate("()=>{const s=LUMEN.state.view3d;s.st.a+=1.2;s.draw()}"); d1=np.array(await pg.evaluate(q)); gl=await pg.evaluate("LUMEN.state.view3d.gl")
+        v=[await pg.evaluate("LUMEN.state.view3d.dims"),gl,int((d0>40).sum()),int((np.abs(d0.astype(int)-d1)>30).sum())]
+        g=v[2]>500 and v[3]>200; ok&=g; print('PASS' if g else 'FAIL','rendu 3D volumétrique : volume',v[0],'WebGL2',v[1],'pixels éclairés',v[2],'pixels modifiés par la rotation',v[3]); await pg.screenshot(path='t15_3d.png'); await pg.click('#mAct button:last-child')
         # 4. Cellpose : même sortie réseau que onnxruntime Python, puis reconstruction sans erreur
         b64=base64.b64encode(open('/tmp/real/img2d.tif','rb').read()).decode()
         await pg.evaluate("async a=>{const bin=Uint8Array.from(atob(a),c=>c.charCodeAt(0));await LUMEN.addFiles([new File([bin],'dsb.tif',{type:'image/tiff'})]);await new Promise(r=>setTimeout(r,600))}",b64)

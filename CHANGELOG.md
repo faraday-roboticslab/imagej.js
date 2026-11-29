@@ -1,5 +1,9 @@
 # Changelog
 
+**Fork Faraday Lab, LUMEN v0.8**
+ - Accueil : zone de dépôt explicite en pointillé (cliquable, surlignée pendant le glisser), écran de bienvenue au premier lancement (3 gestes, 4 outils), ligne d'aide sous la barre d'outils pour l'outil actif
+ - Rendu 3D volumétrique par lancer de rayons WebGL2 (composition avant-arrière ou maximum d'intensité, seuil et opacité réglables, export PNG), repli logiciel sans WebGL2
+
 **Fork Faraday Lab, LUMEN v0.7**
  - Correctif majeur : depuis la v0.5 l'image ne s'affichait plus dans le visualiseur principal (deux fonctions `draw` et `fit` de même nom) ; le build échoue désormais sur ce cas
  - Fenêtre étroite : accueil en premier et plein écran, pipeline et résultats sous l'image ; molette = défilement, Ctrl ou Cmd + molette = zoom

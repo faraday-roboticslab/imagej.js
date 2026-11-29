@@ -744,7 +744,8 @@ var CMP = {
     ['Aller-retour QuPath (import et export GeoJSON)', [M, N, N, Y, M, N, Y]],
     ['Vos propres modèles (ONNX)', [M, N, M, M, Y, N, Y]],
     ['Piles Z/T/C, objets 3D séparés, suivi temporel', [Y, M, Y, N, Y, Y, Y]],
-    ['Rendu 3D du volume, lignages (divisions)', [Y, M, M, N, Y, M, M]]
+    ['Rendu 3D volumétrique', [Y, M, N, N, Y, M, Y]],
+    ['Lignages cellulaires (divisions)', [Y, M, M, N, Y, M, M]]
   ]
 };
 function cmpTable() {
@@ -758,7 +759,7 @@ function cmpTable() {
     tb.append(tr);
   });
   t.append(tb);
-  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. StarDist (modèles officiels 2D_versatile_fluo et 2D_versatile_he) donne les mêmes objets que la bibliothèque Python de référence ; le suivi temporel donne les mêmes liens que LapTrack sur un time-lapse HeLa réel. Pour les autres outils, 🟡 = via un plugin ou une extension à installer. Cellpose : le réseau (ONNX) et la reconstruction des cellules tournent dans LUMEN, avec les mêmes masques que le code Cellpose d\'origine à flux identiques ; les poids pré-entraînés, sous licence non commerciale, ne sont pas fournis. 3D : projection tournante et divisions simples, sans rendu volumique ni arbre de lignage complet.'));
+  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. StarDist (modèles officiels 2D_versatile_fluo et 2D_versatile_he) donne les mêmes objets que la bibliothèque Python de référence ; le suivi temporel donne les mêmes liens que LapTrack sur un time-lapse HeLa réel. Pour les autres outils, 🟡 = via un plugin ou une extension à installer. Cellpose : le réseau (ONNX) et la reconstruction des cellules tournent dans LUMEN, avec les mêmes masques que le code Cellpose d\'origine à flux identiques ; les poids pré-entraînés, sous licence non commerciale, ne sont pas fournis. 3D : rendu volumétrique par lancer de rayons (WebGL2) ; divisions détectées par une règle simple, sans arbre de lignage complet.'));
   return wrap;
 }
 function showCompare() { X.modal({ title: 'LUMEN face à l\'existant', body: cmpTable(), wide: true, actions: [{ label: 'Fermer', primary: true }] }); }
@@ -787,9 +788,9 @@ $('#engBadge').onclick = engineModal;
 function showTab(t) { $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
 $$('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
 function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
-$('#drop').onclick = openFiles; $('#bHeroOpen').onclick = openFiles; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
-['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); }); });
-['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
+$('#drop').onclick = openFiles; $('#heroDrop').onclick = openFiles; $('#heroDrop').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') openFiles(); }; $('#bHeroOpen').onclick = openFiles; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
+['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); document.body.classList.add('dragging'); }); });
+['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); document.body.classList.remove('dragging'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
 function copyParticles(sep, ttl) { var img = cur(); if (res && res.particles) X.copy(toTable([{ name: dname(state.cur), rows: res.particles.rows, kint: img.kint, minv: img.minv }], sep), ttl); else toast('Aucune particule à copier'); }
 $('#bTsv').onclick = function () { copyParticles('\t', 'Particules (TSV)'); }; $('#bCsv').onclick = function () { copyParticles(',', 'Particules (CSV)'); };
 function copyMethods() { state.methodsDone = true; X.copy(methodsText(state.lang), 'Méthodes'); X.missions.award('methods'); renderQC(); }
@@ -803,7 +804,26 @@ $('#bMeasCopy').onclick = function () {
   img.meas.forEach(function (m, i) { var len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1) / (P.scale ? P.scale.ppu : 1), ang = -Math.atan2(m.y2 - m.y1, m.x2 - m.x1) * 180 / Math.PI; if (ang < 0) ang += 180; rows.push(dname(state.cur) + '\tL' + (i + 1) + '\t' + len.toFixed(4) + '\t' + ang.toFixed(2)); });
   X.copy(rows.join('\n'), 'Mesures');
 };
-function setTool(t) { state.tool = t; $$('#tools button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); }); cv.style.cursor = t === 'pan' ? 'grab' : 'crosshair'; if (t !== 'calib') hideCalib(); }
+var TOOL_HINT = {
+  pan: ['✋ Main', 'glissez pour déplacer l\'image, molette pour zoomer. C\'est l\'outil par défaut.'],
+  measure: ['📏 Mesurer', 'tracez un trait sur l\'image : sa longueur s\'affiche (en µm si l\'échelle est connue) et s\'ajoute à la liste des mesures.'],
+  calib: ['🎯 Calibrer', 'tracez un trait sur une longueur connue (la barre d\'échelle de votre image, par exemple), puis tapez sa vraie valeur : toutes les mesures passent de pixels en µm.'],
+  count: ['🖱️ Compter', 'cliquez sur chaque objet que VOUS voyez (Maj + clic pour retirer). LUMEN compare votre comptage au sien et affiche sa fiabilité (onglet Qualité).']
+};
+function toolHint() { var e = $('#toolHint'), t = TOOL_HINT[state.tool] || TOOL_HINT.pan; if (e) { e.innerHTML = ''; e.append(h('b', {}, t[0] + ' : '), t[1]); } }
+function welcome(force) {
+  if (!force && (X.store.get('welcomed', false) || navigator.webdriver)) return;
+  X.store.set('welcomed', true);
+  var card = function (ti, tx) { return h('div', {}, h('b', {}, ti), h('span', {}, tx)); };
+  X.modal({ title: '👋 Bienvenue dans LUMEN', wide: true, body: h('div', {},
+    h('p', {}, 'LUMEN compte et mesure les objets de vos images de microscopie (cellules, noyaux, particules), sans rien installer et sans envoyer vos images. Trois gestes suffisent :'),
+    h('div', { class: 'wel' }, card('1. Ouvrez une image', 'Glissez-la sur la page. TIFF, CZI, LIF, ND2, lames, PNG, JPG.'), card('2. Choisissez un pipeline', 'À gauche : une recette toute prête (noyaux, StarDist…). Chaque réglage se voit en direct sur l\'image.'), card('3. Lisez les résultats', 'À droite : comptage, tailles, intensités, texte « Méthodes » et rapport prêts à copier.')),
+    h('p', { style: 'margin-top:12px' }, h('b', {}, 'Les quatre outils au-dessus de l\'image')),
+    h('div', { class: 'wel' }, card(TOOL_HINT.pan[0], 'Se déplacer et zoomer dans l\'image.'), card(TOOL_HINT.measure[0], 'Tracer un trait pour mesurer une distance.'), card(TOOL_HINT.calib[0], 'Dire à LUMEN combien de µm vaut un pixel, à partir d\'une longueur connue.'), card(TOOL_HINT.count[0], 'Compter vous-même à la main pour vérifier que la machine compte juste.')),
+    h('p', { class: 'tip' }, 'Ce rappel reste disponible dans Aide > Bienvenue. La ligne sous la barre d\'outils explique toujours l\'outil actif.')),
+    actions: [{ label: '✨ Visite guidée (2 min)', primary: true, fn: function () { setTimeout(startTour, 50); } }, { label: '🔬 Essayer sur une image réelle', fn: function () { loadRealDemo(); } }, { label: 'Commencer' }] });
+}
+function setTool(t) { state.tool = t; setTimeout(toolHint, 0); $$('#tools button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); }); cv.style.cursor = t === 'pan' ? 'grab' : 'crosshair'; if (t !== 'calib') hideCalib(); }
 function setView(v) { state.view = v; $$('#views button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-view') === v); }); if (cur() && res) { buildDisplay(); draw(); } }
 $$('#tools button').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
 $$('#views button').forEach(function (b) { b.onclick = function () { setView(b.getAttribute('data-view')); }; });
@@ -884,7 +904,7 @@ function startTour() {
     { sel: '#secImages', title: '1. Vos images', text: 'Glissez ici vos fichiers PNG, JPG ou TIFF (8 et 16 bits). Chaque image reste locale. Je vous charge une image de démonstration pour la suite.', before: function () { if (!cur()) loadDemo(); } },
     { sel: '#menubar', title: '2. Les menus', text: 'Fichier, Édition, Image, Traiter, Analyser, Pipeline, Affichage, Moteur et Aide : tout est là, avec les raccourcis clavier.' },
     { sel: '#secPipe', title: '3. Le pipeline', text: 'Chaque étape (fond, flou, seuil, séparation, analyse) est une carte réglable. Déplacez un curseur : le résultat se met à jour en direct. Le code de couleur indique le type d\'étape.' },
-    { sel: '#tools', title: '4. Les outils', text: '✋ déplacer, 📏 mesurer, 🎯 calibrer l\'échelle, 🖱️ compter à la main pour valider la machine. Molette pour zoomer.' },
+    { sel: '#tools', title: '4. Les outils', text: '✋ Main : déplacer et zoomer. 📏 Mesurer : tracer un trait pour connaître une distance. 🎯 Calibrer : tracer un trait sur une longueur connue pour passer des pixels aux µm. 🖱️ Compter : cliquer vous-même sur les objets pour vérifier le comptage automatique. La ligne juste en dessous rappelle le rôle de l\'outil actif.' },
     { sel: '#views', title: '5. Les vues', text: 'Alternez entre originale, traitée, masque et analyse (contours magenta et numéros). Touches 1 à 4.' },
     { sel: '#stat', title: '6. Les résultats', text: 'Le comptage s\'anime à chaque changement. Cliquez une ligne du tableau pour retrouver la particule sur l\'image. Copiez en TSV pour Excel.', before: function () { showTab('res'); } },
     { sel: '#tabs', title: '7. Qualité', text: 'L\'onglet 🛡️ vérifie dix bonnes pratiques issues de la littérature : saturation, JPEG, échelle, validation manuelle, robustesse du seuil, mode aveugle…', before: function () { showTab('qc'); } },
@@ -932,7 +952,7 @@ X.menus([
   { label: 'Moteur', items: function () { return [
     { label: '⚡ JavaScript (instantané)', fn: function () { useEngine('js'); }, check: function () { return E.mode === 'js'; } }, { label: '🐍 Python (scikit-image)', fn: function () { useEngine('py'); }, check: function () { return E.mode === 'py'; } }, { sep: 1 }, { label: 'À propos des moteurs…', fn: engineModal }]; } },
   { label: 'Aide', items: function () { return [
-    { label: '✨ Visite guidée', fn: startTour }, { label: '📊 Comparatif avec Fiji, CellProfiler…', fn: showCompare }, { label: '⌨️ Raccourcis clavier', fn: shortcuts }, { label: '🏆 Missions', fn: function () { showTab('mis'); } }, { sep: 1 }, { label: 'À propos', fn: about }]; } }
+    { label: '👋 Bienvenue (les bases en 30 secondes)', fn: function () { welcome(true); } }, { label: '✨ Visite guidée', fn: startTour }, { label: '📊 Comparatif avec Fiji, CellProfiler…', fn: showCompare }, { label: '⌨️ Raccourcis clavier', fn: shortcuts }, { label: '🏆 Missions', fn: function () { showTab('mis'); } }, { sep: 1 }, { label: 'À propos', fn: about }]; } }
 ]);
 $('#bTheme').onclick = function () { X.toggleTheme(); };
 X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); };
@@ -940,5 +960,6 @@ X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); }
 /* ================= démarrage ================= */
 X.setTheme(X.store.get('theme', 'dark')); X.missions.render(); $('#tabbtn-mis').textContent = '🏆 ' + X.missions.count() + '/' + X.missions.total;
 setTool('pan'); setEngine('js'); renderSteps(); renderImages(); commit(); refresh();
-window.LUMEN = { state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
+toolHint(); setTimeout(function () { if (!new URLSearchParams(location.search).toString()) welcome(false); }, 600);
+window.LUMEN = { welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
 })();

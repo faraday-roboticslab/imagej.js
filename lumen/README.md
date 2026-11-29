@@ -76,7 +76,7 @@ Reproduire : `python3 fixtures/make_stardist_refs.py && node teststardist.js && 
 - Cellpose : moteur intégré mais poids à fournir par l'utilisateur (licence non commerciale des modèles pré-entraînés) ; non testé avec les poids officiels ; Cellpose-SAM (v4) trop lourd pour le navigateur.
 - StarDist 3D non intégré : en 3D, la segmentation reste plan par plan puis assemblage et watershed 3D.
 - Suivi : divisions par règle simple (proximité et taille), non validées contre une vérité terrain ; pas de fusions.
-- Vue 3D : projection du maximum seulement, pas de rendu volumique ni de surfaces.
+- Rendu 3D : volumétrique (WebGL2) pour la visualisation seulement, volume réduit à 256 voxels de côté, pas de surfaces ni de mesure dans la vue.
 - CZI compressé en JPEG-XR et ND2 ancien (JPEG 2000) : conversion Bio-Formats nécessaire (message explicite).
 - SVS en JPEG 2000 (Aperio 33003/33005), MRXS, VSI : non lus, conversion en TIFF pyramidal.
 - Le comptage sur lame applique le pipeline par tuiles de 1024 px : les objets plus grands que la marge de 64 px peuvent être coupés.
