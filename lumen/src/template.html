@@ -6,9 +6,9 @@
 <title>LUMEN · le labo d'analyse d'images dans votre navigateur</title>
 <link rel="artifact-thumbnail" href="thumb.png">
 <style>
-:root{--bg:#080c11;--panel:#0f161e;--panel2:#16202b;--panel3:#1c2835;--line:#233143;--text:#e8eef5;--mute:#8d9bae;--acc:#22d3ee;--acc2:#0e7490;--accglow:#22d3ee55;--mag:#ff2bd6;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--vp:#05080c;--shadow:0 10px 40px #000a;
+:root{--bg:#080c11;--panel:#0f161e;--panel2:#16202b;--panel3:#1c2835;--line:#233143;--text:#e8eef5;--mute:#9aa8ba;--acc:#22d3ee;--acc2:#0e7490;--accglow:#22d3ee55;--mag:#ff2bd6;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--vp:#05080c;--shadow:0 10px 40px #000a;
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-[data-theme=light]{--bg:#eef3f8;--panel:#ffffff;--panel2:#f3f6fa;--panel3:#e7edf4;--line:#d5deea;--text:#0f1b27;--mute:#5a6b80;--acc:#0891b2;--acc2:#0e7490;--accglow:#0891b244;--mag:#c026d3;--ok:#059669;--warn:#b45309;--bad:#dc2626;--vp:#dfe7f0;--shadow:0 10px 40px #1b2b3d33}
+[data-theme=light]{--bg:#eef3f8;--panel:#ffffff;--panel2:#f3f6fa;--panel3:#e7edf4;--line:#d5deea;--text:#0f1b27;--mute:#4d5d72;--acc:#0891b2;--acct:#0b6b84;--acc2:#0e7490;--accglow:#0891b244;--mag:#c026d3;--ok:#059669;--warn:#b45309;--bad:#dc2626;--vp:#dfe7f0;--shadow:0 10px 40px #1b2b3d33}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--sans);overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -24,12 +24,12 @@ button.on{background:var(--acc2);border-color:var(--acc);color:#fff}
 select,input[type=number],input[type=text],textarea{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 8px}
 input[type=range]{width:100%;accent-color:var(--acc)}
 input[type=checkbox]{accent-color:var(--acc)}
-a{color:var(--acc)}
+a{color:var(--acct,var(--acc))}
 .sp{flex:1}.mute{color:var(--mute)}.mono{font-family:var(--mono)}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 
 /* ---------- structure ---------- */
-#app{display:grid;grid-template-columns:318px minmax(0,1fr) 360px;grid-template-rows:48px minmax(0,1fr);height:100%}
+#app{display:grid;grid-template-columns:calc(318px*var(--z,1)) minmax(0,1fr) calc(360px*var(--z,1));grid-template-rows:calc(48px*var(--z,1)) minmax(0,1fr);height:100%}
 #top{grid-column:1/-1;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:30}
 .logo{display:flex;align-items:center;gap:8px;font-weight:800;letter-spacing:.2em;font-size:15px;margin-right:8px;cursor:default}
 .lumi{width:30px;height:30px;animation:float 3.2s ease-in-out infinite}
@@ -72,7 +72,7 @@ section.card>h3{margin:0 0 9px;font-size:11px;text-transform:uppercase;letter-sp
 .step[data-cat=prep]{--sc:#60a5fa}.step[data-cat=seg]{--sc:var(--mag)}.step[data-cat=morph]{--sc:var(--warn)}.step[data-cat=measure]{--sc:var(--ok)}.step[data-cat=plug]{--sc:#a78bfa}
 .sh{display:flex;align-items:center;gap:6px}.sh .sn{font-weight:600;white-space:nowrap}.sh .sp{flex:1}
 .sh button{padding:0 6px;font-size:11px;line-height:20px}
-.step .note{font:11px var(--mono);color:var(--acc);margin:3px 0 0 24px}.step .note:empty{display:none}
+.step .note{font:11px var(--mono);color:var(--acct,var(--acc));margin:3px 0 0 24px}.step .note:empty{display:none}
 .ctl{margin-top:7px;display:grid;grid-template-columns:92px 1fr;gap:4px 8px;align-items:center}
 .ctl label{color:var(--mute);font-size:12px}.ctl input[type=number]{width:100%;min-width:0}
 .ctl .v{font:11px var(--mono);color:var(--mute);text-align:right}.ctl .rg{display:flex;align-items:center;gap:6px}.ctl .rg span{min-width:46px;text-align:right}
@@ -103,7 +103,7 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 
 /* ---------- panneau de droite ---------- */
 #tabs{display:flex;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
-#tabs button{flex:1;border:0;border-radius:0;border-bottom:2px solid transparent;background:transparent;padding:9px 4px;color:var(--mute);font-size:12px}
+#tabs button{flex:1 1 auto;border:0;border-radius:0;border-bottom:2px solid transparent;background:transparent;padding:9px 3px;color:var(--mute);font-size:11.5px;white-space:nowrap}
 #tabs button.on{color:var(--text);border-bottom-color:var(--acc);background:var(--panel2)}
 #tabs button:hover{transform:none}
 .pane{display:none;overflow:auto;flex:1}.pane.on{display:block}
@@ -148,6 +148,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
 #modal textarea{width:100%;height:260px;font:12px var(--mono);resize:vertical}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ok);color:#042;padding:8px 16px;border-radius:99px;font-weight:700;opacity:0;pointer-events:none;transition:.25s;z-index:200;box-shadow:var(--shadow)}
 #toast.show{opacity:1;transform:translateX(-50%)}
+[data-theme=light] #toast{background:#047857;color:#fff}
 #confetti{position:fixed;inset:0;pointer-events:none;z-index:190}
 #tour{position:fixed;inset:0;z-index:150;display:none}
 #spot{position:fixed;border-radius:12px;box-shadow:0 0 0 9999px rgba(3,8,14,.74),0 0 0 3px var(--acc),0 0 28px var(--acc);transition:all .35s cubic-bezier(.4,0,.2,1);pointer-events:none}
@@ -177,6 +178,26 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
  body.noimg #left,body.noimg #right{display:none!important}body.noimg main{height:calc(100vh - 56px);min-height:520px}
  body:not(.noimg) #drop{padding:8px;font-size:12px}body:not(.noimg) #drop span{display:none}
 }
+
+/* ---------- v1.2 : accessibilité, bandeau d'outil, guide ---------- */
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+#cv:focus-visible{outline-offset:-3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#skip{position:absolute;left:8px;top:-60px;z-index:300;background:var(--acc);color:#04202a;padding:8px 14px;border-radius:8px;font-weight:700;text-decoration:none}#skip:focus{top:8px}
+#top,#left,#right,#bar,#toolHint,#toolPanel,#status,#modal .box,.dd,#toast{zoom:var(--z,1)}
+#toolPanel{display:none;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;max-height:40vh;overflow:auto}
+.tpanel{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}.tpanel>b{flex:none}.tpanel>.tip{flex:1 1 300px;margin:0}
+.trow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.regt td,.regt th{text-align:left;padding:2px 6px}.regt input{font:12px var(--sans)}
+.gstep{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--panel2);font-size:12.5px;line-height:1.5}
+.gstep.cur{border-color:var(--acc);box-shadow:0 0 0 2px var(--accglow)}.gstep.ok{opacity:.72}
+.gstep .st{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none;background:var(--panel3);color:var(--mute)}.gstep .st.ok{background:var(--ok);color:#042}
+.tuto{display:flex;flex-direction:column}.tuto .row{margin-top:auto}
+.flash{outline:3px solid var(--mag)!important;outline-offset:3px;animation:pulse .65s 4}
+body.tplock #steps,body.tplock #secPipe>.row{pointer-events:none;opacity:.55}
+body.tplock #secPipe>summary::after{content:'🔒';margin-left:4px}
+#stSave{color:var(--mute)}
+@media (max-width:1100px){#top{flex-wrap:wrap;height:auto;padding:6px 10px}#menubar{flex-wrap:wrap}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -186,12 +207,15 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
 <symbol id="lumi" viewBox="0 0 48 48"><circle cx="24" cy="24" r="19" fill="url(#lg)"/><ellipse class="eye" cx="18" cy="22" rx="2.3" ry="2.7" fill="#04202a"/><ellipse class="eye" cx="30" cy="22" rx="2.3" ry="2.7" fill="#04202a"/><path d="M18.5 29.5q5.5 4.5 11 0" stroke="#04202a" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
 </defs></svg>
 
+<a id="skip" href="#cv">Aller à l'image</a>
+<div id="live" class="sr" aria-live="polite" role="status"></div>
 <div id="app">
  <header id="top">
   <div class="logo"><svg class="lumi"><use href="#lumi"/></svg>LUMEN</div>
   <nav id="menubar"></nav>
   <div class="sp"></div>
   <button id="engBadge" class="chip" title="Moteur de calcul">⚡ Moteur JS</button>
+  <button id="bLang" class="ghost" title="Switch the interface to English">🌐 EN</button>
   <button id="bTheme" class="ghost" title="Thème clair / sombre">🌓</button>
   <button id="bTour" class="pri">✨ Visite guidée</button>
  </header>
@@ -207,9 +231,9 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
    <div id="stackBox" class="ctl"></div>
   </details>
   <details class="card" open id="secPipe">
-   <summary>Pipeline <span class="sp"></span><span id="pid" class="mono" style="color:var(--acc);text-transform:none;letter-spacing:0"></span></summary>
+   <summary>Pipeline <span class="sp"></span><span id="pid" class="mono" style="color:var(--acct,var(--acc));text-transform:none;letter-spacing:0"></span></summary>
    <div class="row" style="margin-bottom:9px">
-    <select id="preset" style="flex:1">
+    <select id="preset" style="flex:1;min-width:0" aria-label="Modèle de pipeline">
      <option value="nuclei">Noyaux / cellules claires sur fond sombre</option>
      <option value="stardist">🧠 StarDist : noyaux en fluorescence (IA)</option>
      <option value="ihc">🧫 Noyaux sur lame IHC (H-DAB)</option>
@@ -222,7 +246,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <button id="bPreset">Charger</button>
    </div>
    <div id="steps"></div>
-   <div class="row"><select id="addop" style="flex:1"></select><button id="bAdd">+ Étape</button></div>
+   <div class="row"><select id="addop" style="flex:1;min-width:0" aria-label="Étape à ajouter"></select><button id="bAdd">+ Étape</button></div>
    <div class="row" style="margin-top:9px"><button id="bPipeCopy" class="sm">Copier le pipeline (JSON)</button><button id="bPipeLoad" class="sm">Importer</button></div>
    <div class="tip">Chaque étape est rejouée à l'identique sur toutes les images. Le JSON suffit pour reproduire l'analyse.</div>
   </details>
@@ -252,30 +276,32 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
    </div>
    <button id="b3D" title="Rendu 3D volumétrique de la pile (plusieurs plans Z)">🧊 3D</button>
    <button id="bFit" title="Ajuster (F)">⤢</button><button id="bZ1" title="100 % (0)">1:1</button>
-   <button id="bUndo" class="ghost" title="Annuler (Ctrl+Z)">Annuler</button><button id="bRedo" class="ghost" title="Rétablir (Ctrl+Y)">Rétablir</button>
+   <button id="bUndo" class="ghost" title="Annuler (Ctrl+Z)">↶ Annuler</button><button id="bRedo" class="ghost" title="Rétablir (Ctrl+Y)">↷ Rétablir</button>
    <span class="sp"></span><span id="scaleInfo" class="mono mute"></span>
   </div>
   <div id="toolHint"></div>
+  <div id="toolPanel" role="region" aria-label="Réglages de l'outil"></div>
   <div id="vp">
    <canvas id="cv"></canvas>
    <div id="empty">
     <svg class="lumi"><use href="#lumi"/></svg>
     <h1>Mesurez. Comptez. Reproduisez.</h1>
     <p>Le labo d'analyse d'images qui tient dans un onglet. Vos images restent sur votre machine, chaque étape est consignée, et le paragraphe « Méthodes » s'écrit tout seul.</p>
-    <div class="row" style="justify-content:center"><button class="pri big" id="bHeroTour">✨ Visite guidée (2 min)</button><button class="big" id="bHeroDemo">🧫 Image de démo</button><button class="big" id="bHero3D">🧊 Démo 3D</button><button class="big" id="bHeroOpen">📂 Ouvrir mes images</button></div>
-    <div class="feats"><span class="chip">🎯 Mêmes résultats qu'ImageJ</span><span class="chip">📜 Macros ImageJ, Groovy, Jython</span><span class="chip">🧠 StarDist intégré</span><span class="chip">🔬 TIFF, CZI, LIF, ND2, lames entières</span><span class="chip">🧊 Rendu 3D volumétrique</span><span class="chip">🛰️ Suivi temporel</span><span class="chip">📉 FRAP</span><span class="chip">✨ Déconvolution</span><span class="chip">🐍 Moteur Python optionnel</span><span class="chip">✅ 10 bonnes pratiques intégrées</span><span class="chip">🧩 Plugins et ONNX</span><span class="chip">📦 Export QuPath · Fiji · CellProfiler</span><span class="chip">🏆 Missions</span></div>
+    <div class="row" style="justify-content:center"><button class="pri big" id="bHeroTour">✨ Visite guidée (2 min)</button><button class="big" id="bHeroDemo">🧫 Image de démo</button><button class="big" id="bHero3D">🧊 Démo 3D</button><button class="big" id="bHeroOpen">📂 Ouvrir mes images</button><button class="big" id="bHeroTuto">📚 Tutoriels</button><button class="big" id="bHeroTP">🎓 Ouvrir un TP</button></div>
+    <div class="feats"><span class="chip">🎯 Mêmes résultats qu'ImageJ</span><span class="chip">📜 Macros ImageJ, Groovy, Jython</span><span class="chip">🧠 StarDist intégré</span><span class="chip">🔬 TIFF, CZI, LIF, ND2, lames entières</span><span class="chip">🧊 Rendu 3D volumétrique</span><span class="chip">🛰️ Suivi temporel</span><span class="chip">📉 FRAP</span><span class="chip">✨ Déconvolution</span><span class="chip">🐍 Moteur Python optionnel</span><span class="chip">✅ 10 bonnes pratiques intégrées</span><span class="chip">🧩 Plugins et ONNX</span><span class="chip">📦 Export QuPath · Fiji · CellProfiler</span><span class="chip">📚 Tutoriels écrits</span><span class="chip">🎓 Mode TP</span><span class="chip">💾 Session enregistrée</span><span class="chip">🌐 FR / EN</span><span class="chip">🏆 Missions</span></div>
     <div id="heroDrop" role="button" tabindex="0"><div class="ic">⬇️</div><b>Glissez-déposez vos images ici</b><span>ou cliquez pour parcourir · TIFF, CZI, LIF, ND2, SVS, DICOM, MRC, DM3, PNG, JPG, macros .ijm · 100 % local, rien n'est envoyé</span></div>
     <button class="ghost" id="bHeroCmp">Comment LUMEN se compare à Fiji, CellProfiler, QuPath… →</button>
    </div>
-   <div id="busy">calcul…</div>
+   <div id="busy" role="status">calcul…</div>
    <div id="calib">
     <span>Trait de <b id="calPx" class="mono">0</b> px = </span>
-    <input id="calVal" type="number" min="0" step="any" placeholder="distance réelle" style="width:130px">
-    <select id="calUnit"><option>µm</option><option>nm</option><option>mm</option><option>cm</option><option>m</option></select>
+    <input id="calVal" aria-label="Distance réelle" type="number" min="0" step="any" placeholder="distance réelle" style="width:130px">
+    <select id="calUnit" aria-label="Unité"><option>µm</option><option>nm</option><option>mm</option><option>cm</option><option>m</option></select>
+    <label class="row" title="Donner la même échelle à toutes les images ouvertes (même microscope, même objectif)"><input type="checkbox" id="calAll"> toutes les images</label>
     <button class="pri" id="calOk">Appliquer</button><button id="calClear">Retirer l'échelle</button><button id="calX" class="ghost">✕</button>
    </div>
   </div>
-  <div id="status"><span id="stPos">Prêt</span><span id="stPix"></span><span id="stZoom" style="margin-left:auto"></span></div>
+  <div id="status"><span id="stPos">Prêt</span><span id="stPix"></span><span id="stSave" style="margin-left:auto"></span><span id="stZoom"></span></div>
  </main>
 
  <aside id="right">
@@ -284,6 +310,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
    <button data-tab="qc" id="tabbtn-qc">🛡️ Qualité</button>
    <button data-tab="meth" id="tabbtn-meth">📝 Méthodes</button>
    <button data-tab="mis" id="tabbtn-mis">🏆 0/12</button>
+   <button data-tab="guide" id="tabbtn-guide" style="display:none">🎓 Guide</button>
   </div>
 
   <div class="pane on" id="tab-res">
@@ -292,6 +319,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
    <section class="card"><h3>Distribution des aires</h3><canvas class="plot" id="areaHist" width="640" height="168" style="height:84px"></canvas><div class="tip" id="areaTip"></div></section>
    <section class="card"><h3>Particules <span class="sp"></span><button class="sm" id="bTsv">Copier TSV</button><button class="sm" id="bCsv">CSV</button></h3>
     <div class="tw"><table id="tbl"><thead></thead><tbody></tbody></table></div><div class="tip" id="tblTip"></div></section>
+   <section class="card" id="regCard" style="display:none"><h3>Régions</h3><div class="tw"><table id="rtbl"><thead></thead><tbody></tbody></table></div><div class="tip">Aire, objets et densité de chaque région. Noms, classes et export : outil 🔲 Région.</div></section>
    <section class="card" id="batchCard" style="display:none"><h3>Résultats du lot <span class="sp"></span><button class="sm" id="bBatchTsv">Copier tout (TSV)</button></h3><div class="tw"><table id="btbl"><thead></thead><tbody></tbody></table></div></section>
    <section class="card" style="border-bottom:0"><h3>Mesures <span class="sp"></span><button class="sm" id="bMeasCopy">Copier</button><button class="sm" id="bMeasClear">Effacer</button></h3><div id="meas" class="mono" style="font-size:12px"></div></section>
   </div>
@@ -318,13 +346,14 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
   <div class="pane" id="tab-meth">
    <section class="card"><h3>Méthodes (à coller dans l'article) <span class="sp"></span>
     <span class="seg" id="langseg"><button class="sm on" data-lang="fr">FR</button><button class="sm" data-lang="en">EN</button></span><button class="sm" id="bMethCopy">Copier</button></h3>
-    <div id="methods"></div></section>
+    <div id="methods" data-notr></div></section>
    <section class="card" style="border-bottom:0"><h3>Rapport reproductible</h3>
     <div class="tip" style="margin:0 0 8px">Un seul bloc texte : images, pipeline (JSON), résultats, alertes, contrôles qualité. À déposer avec l'article ou sur Zenodo.</div>
     <button class="sm pri" id="bReport">Générer le rapport</button></section>
   </div>
 
   <div class="pane" id="tab-mis"><section class="card" style="border-bottom:0" id="missions"></section></div>
+  <div class="pane" id="tab-guide"><section class="card" style="border-bottom:0" id="guide"></section></div>
  </aside>
 </div>
 
@@ -340,16 +369,19 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
  <div class="pb"><i id="lpb"></i></div><div class="ph" id="lph">Initialisation…</div><div class="fun" id="lfun"></div>
  <button id="lcancel" class="ghost" style="margin-top:14px">Annuler</button></div></div>
 <canvas id="confetti"></canvas>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 /*LIBS*/
 </script>
-<script>
+<script id="lxcore">
 /*CORE*/
 </script>
 <script>
 window.LX_PYSRC = /*PYSRC*/;
+</script>
+<script>
+/*I18N*/
 </script>
 <script>
 /*UI*/

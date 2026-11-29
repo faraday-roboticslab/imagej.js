@@ -1,5 +1,5 @@
 /* ================= v1.0 : scripts (IJM, Groovy, Jython), FRAP, déconvolution 3D, import brut ================= */
-var SCRIPT_OUT = {};
+var SCRIPT_OUT = {}, SCRIPT_RAN = new WeakMap();
 var SCRIPT_EX = {
   ijm: '// Macro ImageJ : elle travaille sur l\'image ouverte dans LUMEN\nrun("8-bit");\nrun("Gaussian Blur...", "sigma=1.5");\nrun("Subtract Background...", "rolling=40");\nsetAutoThreshold("Otsu dark");\nrun("Convert to Mask");\nrun("Fill Holes");\nrun("Watershed");\nrun("Set Measurements...", "area mean centroid perimeter shape feret\'s redirect=None decimal=3");\nrun("Analyze Particles...", "size=20-Infinity pixel display clear exclude");\ntotal = 0;\nfor (i = 0; i < nResults; i++) total += getResult("Area", i);\nprint("objets : " + nResults);\nprint("aire moyenne : " + d2s(total / nResults, 2) + " px");\n',
   groovy: '// Script Groovy (style Fiji) : il travaille sur l\'image ouverte dans LUMEN\nimport ij.IJ\nimport ij.measure.ResultsTable\n\ndef imp = IJ.getImage()\nIJ.run(imp, "8-bit", "")\nIJ.run(imp, "Median...", "radius=2")\nIJ.setAutoThreshold(imp, "Otsu dark")\nIJ.run(imp, "Convert to Mask", "")\nIJ.run(imp, "Watershed", "")\nIJ.run("Set Measurements...", "area mean centroid shape redirect=None decimal=3")\nIJ.run(imp, "Analyze Particles...", "size=20-Infinity pixel display clear exclude")\ndef rt = ResultsTable.getResultsTable()\ndef aires = rt.getColumn("Area")\ndef grandes = aires.findAll { it > 150 }\nIJ.log("objets : ${rt.size()}, dont ${grandes.size()} de plus de 150 px")\n',
@@ -12,6 +12,7 @@ async function runJython(c, code) {
   try { run(api, SCR.jythonPrep(code)); } catch (e) { var L = String(e.message || e).trim().split('\n'); throw new Error('Erreur du script (Jython) : ' + L[L.length - 1].replace(/^\w*(Error|Exception):\s*/, '').replace(/^Error:\s*/, '')); }
 }
 async function runScriptStep(st, i, img, gray, w, ht, pristine) {
+  SCRIPT_RAN.set(st, st.code || '');
   if (!st.code || !st.code.trim()) return { error: 'script vide' };
   var px, bits = 8, n = w * ht;
   if (pristine && img.raw) { px = img.raw; bits = img.raw instanceof Uint16Array ? 16 : img.raw instanceof Uint8Array ? 8 : 32; } else px = pristine ? IJ8.fromRGBA(img.rgba, n, 'gray') : IJ8.ints(gray);
@@ -32,15 +33,19 @@ async function runScriptStep(st, i, img, gray, w, ht, pristine) {
 function scriptShow(i) { var o = SCRIPT_OUT[i], el = document.getElementById('scrlog' + i), bt = document.getElementById('scrdl' + i); if (el) { el.textContent = o && o.log.length ? o.log.slice(-200).join('\n') : 'Journal vide'; el.scrollTop = el.scrollHeight; } if (bt) bt.style.display = o && o.csv ? '' : 'none'; }
 function scriptUI(st, card) {
   var i = P.steps.indexOf(st), t2 = null, ta = h('textarea', { spellcheck: false, style: 'width:100%;height:190px;font:12px var(--mono);white-space:pre;overflow:auto' }); ta.value = st.code || '';
-  ta.oninput = function () { st.code = ta.value; clearTimeout(t2); t2 = setTimeout(schedule, 900); };
+  /* le script ne se relance plus pendant la frappe : bouton Exécuter ou Ctrl + Entrée */
+  var stEl = h('span', { class: 'tip', style: 'margin:0' }), mark = function () { var d = SCRIPT_RAN.get(st) !== undefined && SCRIPT_RAN.get(st) !== ta.value; stEl.textContent = d ? '✏️ Modifié : cliquez ▶ Exécuter (Ctrl + Entrée)' : ''; }, runNow = function () { st.code = ta.value; schedule(); setTimeout(mark, 0); };
+  ta.oninput = function () { st.code = ta.value; mark(); };
+  ta.onkeydown = function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runNow(); } };
+  ta.setAttribute('aria-label', 'Code du script');
   var sel = h('select', { style: 'min-width:0;flex:1', onchange: function () { st.lang = this.value; schedule(); } }, [['ijm', 'Macro ImageJ (IJM)'], ['groovy', 'Groovy'], ['jython', 'Jython (Python)']].map(function (o) { return h('option', { value: o[0], selected: st.lang === o[0] }, o[1]); }));
   var pick = function () { var inp = h('input', { type: 'file', accept: '.ijm,.txt,.groovy,.py,.jy', style: 'display:none', onchange: async function () { var f = inp.files[0]; inp.remove(); if (!f) return; var tx = await f.text(); st.code = ta.value = tx; st.lang = sel.value = SCR.detect(f.name, tx); schedule(); } }); document.body.append(inp); inp.click(); };
   card.append(h('div', { style: 'padding:2px 0 4px' }, h('div', { class: 'row', style: 'margin-bottom:6px;gap:6px' }, sel, h('button', { class: 'sm', onclick: pick }, '📂 Fichier')), ta,
-    h('div', { class: 'row', style: 'margin-top:6px;gap:6px;flex-wrap:wrap' }, h('button', { class: 'sm', onclick: function () { st.code = ta.value = SCRIPT_EX[st.lang] || SCRIPT_EX.ijm; schedule(); } }, 'Exemple'), h('button', { class: 'sm', onclick: scriptHelp }, 'Commandes'),
+    h('div', { class: 'row', style: 'margin-top:6px;gap:6px;flex-wrap:wrap' }, h('button', { class: 'sm pri', title: 'Exécuter le script (Ctrl + Entrée)', onclick: runNow }, '▶ Exécuter'), h('button', { class: 'sm', onclick: function () { st.code = ta.value = SCRIPT_EX[st.lang] || SCRIPT_EX.ijm; schedule(); } }, 'Exemple'), h('button', { class: 'sm', onclick: scriptHelp }, 'Commandes'),
       h('button', { class: 'sm', id: 'scrdl' + i, style: 'display:none', onclick: function () { var o = SCRIPT_OUT[P.steps.indexOf(st)]; if (o && o.csv) X.save((o.files[0] && o.files[0].name) || 'resultats_script.csv', IO.utf8(o.csv)); } }, '⬇️ Résultats (CSV)')),
     h('pre', { id: 'scrlog' + i, style: 'margin:6px 0 0;max-height:120px;overflow:auto;font:11px var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px;white-space:pre-wrap' }, 'Journal vide'),
     h('div', { class: 'tip' }, 'Le script s\'exécute dans LUMEN, sur l\'image ouverte : pas de Java, pas d\'installation. Les commandes run("…") donnent les mêmes résultats qu\'ImageJ.')));
-  setTimeout(function () { scriptShow(i); }, 0);
+  card.append(stEl); setTimeout(function () { scriptShow(i); mark(); }, 0);
 }
 function scriptHelp() {
   var cmds = SCR.commands().map(function (c) { return c.replace(/(^|\s)\w/g, function (m) { return m.toUpperCase(); }); }).sort();

@@ -55,7 +55,6 @@ async function openSlide(S, name) {
   root.append(bar, cv, h('div', { class: 'bar', style: 'border-top:1px solid var(--line);border-bottom:0' }, info), prog, mini);
   document.body.append(root);
   VW = { S: S, name: name, root: root, cv: cv, info: info, prog: prog, mini: mini, cache: WSI.lru(400), pend: {}, scale: 1, cx: S.w / 2, cy: S.h / 2, dets: null, overview: null };
-  if (S.mpp) { P.scale = { ppu: 1 / S.mpp, unit: 'µm' }; }
   var ro = new ResizeObserver(function () { wsiDraw(); }); ro.observe(cv); VW.ro = ro;
   var drag = null;
   cv.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, cx: VW.cx, cy: VW.cy }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
@@ -127,7 +126,7 @@ async function extractView() {
   var w = Math.min(L.w - x0, Math.ceil(r.width / VW.scale / d)), hh = Math.min(L.h - y0, Math.ceil(r.height / VW.scale / d));
   if (w * hh > 16e6) { toast('Vue trop grande (' + w + '×' + hh + ' px) : zoomez davantage'); return; }
   var R = await WSI.region(S, li, x0, y0, w, hh, VW.cache), name = VW.name.replace(/\.[^.]+$/, '') + '_x' + Math.round(x0 * d) + '_y' + Math.round(y0 * d) + (li ? '_n' + li : '') + (R.raw ? '.tif' : '.png');
-  if (S.mpp) P.scale = { ppu: 1 / (S.mpp * d), unit: 'µm' };
+  if (S.mpp) pendScale = { ppu: 1 / (S.mpp * d), unit: 'µm' };
   addImage(name, w, hh, R.rgba, R.raw ? { raw: R.raw, maxv: S.dmax, minv: S.dmin, satv: S.bits === 16 ? 65535 : S.bits === 8 ? 255 : 0, bits: S.bits } : {});
   closeSlide(); toast('Région extraite : ' + w + '×' + hh + ' px (niveau ' + li + ')');
 }

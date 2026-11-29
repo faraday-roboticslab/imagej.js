@@ -7,7 +7,7 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 ## Ce que LUMEN ajoute à ImageJ.JS
 | Domaine | Contenu |
 |---|---|
-| Formats | TIFF 8, 16, 32 bits (flottant, big-endian, LZW, deflate, zstd), OME-TIFF, piles ImageJ Z/T/C, Zeiss CZI, Leica LIF, Nikon ND2 (lecture native), OME-Zarr v2 et v3 (Blosc, zstd, lz4, sharding), PNG/JPG/WebP |
+| Formats | TIFF 8, 16, 32 bits (flottant, big-endian, LZW, deflate, zstd), OME-TIFF, piles ImageJ Z/T/C, Zeiss CZI, Leica LIF, Nikon ND2 (lecture native), OME-Zarr v2 et v3 (Blosc, zstd, lz4, sharding), PNG/JPG/WebP ; DeltaVision, MRC, DM3, DICOM (compressé via ITK-Wasm), MetaImage, MGH, VTK, NIfTI, FITS, NRRD |
 | Lames entières | SVS (JPEG RVB Aperio), TIFF pyramidal, OME-TIFF SubIFD, OME-Zarr multiéchelle : visionneuse tuilée, extraction de la vue, comptage sur toute la lame, export CSV + GeoJSON QuPath |
 | 3D et temps | navigation Z/T/C, projections, comptage par plan, objets 3D par composantes connexes (6 ou 26 voisins) |
 | Calcul | moteur JavaScript instantané ou Python (NumPy, SciPy, scikit-image via Pyodide), résultats voisins |
@@ -21,6 +21,40 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 
 ## Lien avec ImageJ.JS
 Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=...` avec l'équivalent ImageJ du pipeline. Avec le préréglage « Compatibilité Fiji » (toutes les étapes en mode ImageJ) l'équivalence est **exacte**. Avec les étapes propres à LUMEN elle reste approximative.
+
+## Version 1.2 : correctifs, anglais, tutoriels, mode TP, session, régions, exports
+Interface en français ou en anglais (bouton 🌐). Aide > Tutoriels : dix cas d'usage avec leur image d'exemple. Aide > Créer un TP : consigne, parcours guidé et compte rendu pour les élèves. La session est enregistrée dans le navigateur ; Fichier > Enregistrer le projet produit un fichier `.lumen`.
+
+| Fonction ou correctif | Contrôle | Résultat |
+|---|---|---|
+| 8 bogues (échelle, préréglage, script, panneau, histogramme, vue, blocage, calculs périmés) | reproduits sur la v1.1 puis vérifiés, à la souris | 8 / 8 corrigés |
+| Pipeline dans un Worker | vs fil principal | 0 pixel et 0 étiquette différents |
+| Image de 6 mégapixels | fil principal bloqué par réglage, v1.1 puis v1.2 | 1,8 s puis 0,1 s ; 12 réglages rapides : 16,8 s puis 3,1 s |
+| DeltaVision réel (2 canaux, 17 plans) | vs lecteur Python `mrc` | 0 valeur différente sur 557 056, pixel et pas Z identiques |
+| Vue composite multi-canaux | vs NumPy | 0 valeur différente |
+| Régions : aires, objets, hiérarchie | vs shapely, puis vrai QuPath 0.6 | aires à moins de 0,05 %, mêmes objets, même hiérarchie |
+| OME-TIFF (image et étiquettes) | tifffile, ome-types, QuPath (Bio-Formats) | pixels identiques, taille du pixel relue |
+| GeoJSON avec classes et régions | shapely, QuPath | 40 objets classés, 3 régions nommées relus |
+| Empreinte SHA-256 des pixels | vs hashlib | identique |
+| Session et projet `.lumen` | rechargement de la page, relecture par zipfile, réouverture | images, annotations et pipeline identiques |
+| Annuler / rétablir | 6 actions à la souris annulées puis rétablies | états identiques |
+| Interface anglaise | parcours de toute l'interface | 0 texte resté en français sur 2 051 |
+| Tutoriels et TP | 10 tutoriels chargés, 1 terminé à la souris, compte rendu généré | étapes validées, compte rendu complet |
+| Lame IHC simulée (36,9 % de noyaux positifs) | 8 exemples cliqués | 36,9 % retrouvés |
+| DICOM compressé, MetaImage, MGH, VTK (ITK-Wasm) | 11 fichiers vs pydicom, nibabel ou spécification | 0 valeur différente |
+| Accessibilité | axe-core, WCAG 2 A et AA, deux thèmes ; parcours au clavier | 0 défaut critique ou sérieux |
+
+```bash
+cp <index.html de la v1.1, commit 5a4f2b5> /tmp/site/v11.html       # sert à reproduire les bogues corrigés
+npm install --prefix /tmp/oss axe-core @itk-wasm/image-io@1.6.1      # outils de test
+python3 e2e19.py && python3 interop/check_v12.py                     # v1.2 dans le navigateur, puis relecture du pack par QuPath
+python3 fixtures/make_itk_refs.py && node testitk.mjs && python3 e2e20.py   # formats ITK-Wasm, DeltaVision, composite
+node testdv.js
+```
+
+Non vérifié en v1.2 : le chargement du moteur Python (Jython) et l'enregistrement automatique dans la page hébergée sur claude.ai ; le module ITK-Wasm depuis le vrai CDN jsDelivr (simulé à partir du paquet npm) ; les lecteurs de formats sans fichier d'essai (non branchés). L'apprentissage du classifieur, la déconvolution 3D et FRAP tournent encore sur le fil principal. Les copies dans le presse-papiers (TSV, CSV) ne portent pas de ligne de traçabilité : elle est dans les fichiers exportés.
+
+Briques évaluées et non intégrées : MobileSAM et InstanSeg (licences du code et des poids compatibles, mais conversion ONNX et validation impossibles sans PyTorch dans l'environnement de test), micro-sam (modèles affinés sur des données à usage non commercial), Viv (dépend de deck.gl et d'un outil d'assemblage : remplacé par la vue composite native), OpenSlide (LGPL, hors périmètre).
 
 ## Apprentissage interactif et pathologie (v1.1)
 | Fonction | Contrôle | Résultat |

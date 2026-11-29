@@ -23,7 +23,7 @@ function mlOverlay(img) {
 function mlApply() {
   if (!MLS.model) { toast('Entraînez d\'abord le classifieur'); return; } var st = S('pixelclf', { model: JSON.stringify(MLS.model) }), i = P.steps.findIndex(function (s) { return s.op === 'pixelclf'; });
   if (i >= 0) P.steps[i] = st; else { var keep = P.steps.filter(function (s) { return s.op === 'analyze'; }); P.steps = [st, S('fill'), S('watershed')].concat(keep.length ? keep : [S('analyze')]); }
-  renderSteps(); schedule(); setTool('pan'); setView('analysis'); toast('Classifieur ajouté au pipeline : il s\'applique à toutes vos images et au lot');
+  renderSteps(); schedule(); setTool('pan'); setView('overlay'); toast('Classifieur ajouté au pipeline : il s\'applique à toutes vos images et au lot');
 }
 /* ---- classification d'objets ---- */
 function ocChannels(img) { var ch = MLX.channels(img, function () { return mlGray(img); }); if (ch.length === 3) { var st = MLX.separate(img.rgba, img.w * img.h, 'H-DAB'); return { ch: ch.concat([st[0], st[1]]), names: ['rouge', 'vert', 'bleu', 'hématoxyline', 'DAB'] }; } return { ch: [], names: [] }; }
@@ -34,52 +34,51 @@ function ocRun(img, r) {
   catch (e) { r.ocOk = false; r.ocMsg = e.message; }
 }
 function ocStats(r) { var c = new Array(MLS.oK).fill(0), tot = 0; if (r && r.particles) r.particles.rows.forEach(function (o) { if (o.cls !== undefined) { c[o.cls]++; tot++; } }); return { c: c, tot: tot }; }
-function ocCSV() { var img = cur(), k = P.scale ? 1 / P.scale.ppu : 1, L = ['id,x,y,aire,intensite_moyenne,classe,confiance']; res.particles.rows.forEach(function (o) { L.push([o.id, (o.x * k).toFixed(3), (o.y * k).toFixed(3), (o.area * k * k).toFixed(3), (o.mean * (img.kint || 1) + (img.minv || 0)).toFixed(2), o.cls === undefined ? '' : MLS.ocls[o.cls].n, o.clsP === undefined ? '' : o.clsP.toFixed(3)].join(',')); }); return L.join('\n'); }
+function ocCSV() { var img = cur(), k = P.scale ? 1 / P.scale.ppu : 1, L = [provLine(img), L2('id,x,y,aire,intensite_moyenne,classe,confiance', 'id,x,y,area,mean_intensity,class,confidence')]; res.particles.rows.forEach(function (o) { L.push([o.id, (o.x * k).toFixed(3), (o.y * k).toFixed(3), (o.area * k * k).toFixed(3), (o.mean * (img.kint || 1) + (img.minv || 0)).toFixed(2), o.cls === undefined ? '' : MLS.ocls[o.cls].n, o.clsP === undefined ? '' : o.clsP.toFixed(3)].join(',')); }); return L.join('\n'); }
 /* ---- régions ---- */
 function regArea(img) { var m = MLX.polyMask(img.regions || [], img.w, img.h), s = 0; for (var i = 0; i < m.length; i++) s += m[i]; return s; }
 /* ---- panneau flottant ---- */
 function mlPanel() {
-  var t = state.tool, p = document.getElementById('mlPanel'); if (t !== 'train' && t !== 'class' && t !== 'region') { if (p) p.remove(); return; }
-  if (!p) { p = h('div', { id: 'mlPanel', style: 'position:absolute;left:12px;top:12px;z-index:6;width:270px;max-width:calc(100% - 24px);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow);font-size:12px' }); cv.parentNode.style.position = 'relative'; cv.parentNode.append(p); }
+  /* panneau de l'outil : une bande au-dessus de l'image, qui ne la recouvre jamais */
+  var t = state.tool, host = document.getElementById('toolPanel'), p = document.getElementById('mlPanel'); if (t !== 'train' && t !== 'class' && t !== 'region') { if (p) p.remove(); if (host) host.style.display = 'none'; return; }
+  if (!p) { p = h('div', { id: 'mlPanel', class: 'tpanel' }); host.append(p); } host.style.display = 'block';
   p.innerHTML = ''; var img = cur(), chip = function (o, on, fn) { return h('button', { class: 'sm', style: 'border-color:rgb(' + o.c.join(',') + ');' + (on ? 'background:rgba(' + o.c.join(',') + ',.35);font-weight:700' : ''), onclick: fn }, h('span', { style: 'display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:rgb(' + o.c.join(',') + ')' }), o.n); };
-  var row = function () { return h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;align-items:center' }, Array.prototype.slice.call(arguments)); };
+  var row = function () { return h('div', { class: 'trow' }, Array.prototype.slice.call(arguments)); };
   if (t === 'train') {
     var cnt = img ? mlCount(img) : [];
     p.append(h('b', {}, '🖌️ Entraîner un classifieur de pixels'), h('div', { class: 'tip', style: 'margin:4px 0' }, 'Choisissez une classe, peignez quelques traits sur l\'image. LUMEN apprend et colore le reste. Corrigez là où il se trompe.'),
       row.apply(null, MLS.classes.slice(0, MLS.K).map(function (c, i) { return chip({ n: c.n + (cnt[i + 1] ? ' · ' + cnt[i + 1] : ''), c: c.c }, MLS.cur === i + 1, function () { MLS.cur = i + 1; mlPanel(); }); }).concat([chip({ n: 'Gomme', c: [148, 163, 184] }, MLS.cur === 0, function () { MLS.cur = 0; mlPanel(); })])),
       row(h('span', {}, 'Pinceau'), h('input', { type: 'range', min: 1, max: 25, value: MLS.brush, style: 'flex:1', oninput: function () { MLS.brush = +this.value; } }), MLS.K < 4 ? h('button', { class: 'sm', onclick: function () { MLS.K++; mlPanel(); } }, '+ classe') : null),
       row(h('span', {}, 'Classe à mesurer'), h('select', { style: 'flex:1;min-width:0', onchange: function () { MLS.target = +this.value; if (MLS.model) MLS.model.target = MLS.target; } }, MLS.classes.slice(0, MLS.K).map(function (c, i) { return h('option', { value: i, selected: MLS.target === i }, c.n); }))),
-      row(h('button', { class: 'sm', onclick: function () { if (cur()) { cur().train = null; MLS.model = null; MLS.prob = null; MLS.ovFor = null; mlPanel(); draw(); } } }, 'Effacer'), h('button', { class: 'sm pri', onclick: mlApply, disabled: !MLS.model }, '✅ Ajouter au pipeline')),
+      row(h('button', { class: 'sm', onclick: function () { if (cur()) { annot(cur(), 'train', 'annotations au pinceau effacées', function () { cur().train = null; }); MLS.model = null; MLS.prob = null; MLS.ovFor = null; mlPanel(); draw(); } } }, 'Effacer'), h('button', { class: 'sm pri', onclick: mlApply, disabled: !MLS.model }, '✅ Ajouter au pipeline')),
       h('div', { class: 'tip', style: 'margin:2px 0 0' }, MLS.busy ? '⏳ Apprentissage…' : MLS.model && MLS.probFor === img ? 'Appris en ' + (MLS.ms / 1000).toFixed(1) + ' s (forêt aléatoire, 40 arbres, ' + MLS.model.F + ' caractéristiques).' : 'Pas encore de modèle.'));
   } else if (t === 'class') {
     var s = ocStats(res), np = res && res.ocN || 0;
     p.append(h('b', {}, '🏷️ Classer les objets'), h('div', { class: 'tip', style: 'margin:4px 0' }, 'Choisissez une classe et cliquez quelques objets détectés. LUMEN classe tous les autres (forme, intensité, couleur). Maj + clic retire un exemple.'),
       row.apply(null, MLS.ocls.slice(0, MLS.oK).map(function (c, i) { return chip({ n: c.n + (s.tot ? ' · ' + s.c[i] : ''), c: c.c }, MLS.ocur === i, function () { MLS.ocur = i; mlPanel(); }); }).concat(MLS.oK < 3 ? [h('button', { class: 'sm', onclick: function () { MLS.oK = 3; mlPanel(); } }, '+ classe')] : [])),
       h('div', { style: 'margin:6px 0' }, !res || !res.particles ? 'Lancez d\'abord une détection (pipeline avec analyse de particules).' : np === 0 ? 'Aucun exemple pour l\'instant.' : res.ocOk ? MLS.ocls.slice(0, MLS.oK).map(function (c, i) { return c.n + ' : ' + s.c[i] + ' (' + (s.tot ? (s.c[i] * 100 / s.tot).toFixed(1) : '0') + ' %)'; }).join(' · ') + ' · ' + np + ' exemple(s)' : (res.ocMsg || '')),
-      row(h('button', { class: 'sm', onclick: function () { if (cur()) { cur().picks = []; schedule(); } } }, 'Effacer'), h('button', { class: 'sm', disabled: !(res && res.ocOk), onclick: function () { X.save(cur().name.replace(/\.[^.]+$/, '') + '_classes.csv', IO.utf8(ocCSV())); } }, '⬇️ Classes (CSV)')));
+      row(h('button', { class: 'sm', onclick: function () { if (cur()) { annot(cur(), 'picks', 'exemples de classes effacés', function () { cur().picks = []; }); schedule(); } } }, 'Effacer'), h('button', { class: 'sm', disabled: !(res && res.ocOk), onclick: function () { X.save(cur().name.replace(/\.[^.]+$/, '') + '_classes.csv', IO.utf8(ocCSV())); } }, '⬇️ Classes (CSV)')));
   } else {
-    var nR = img && img.regions ? img.regions.length : 0, a = nR ? regArea(img) : 0, k = P.scale ? 1 / P.scale.ppu : 1, nObj = res && res.particles ? res.particles.rows.length : 0, mm2 = P.scale && /^(µm|um)$/.test(P.scale.unit) ? a * k * k / 1e6 : 0;
-    p.append(h('b', {}, '🔲 Régions d\'intérêt'), h('div', { class: 'tip', style: 'margin:4px 0' }, 'Entourez une zone à main levée (relâchez pour fermer). L\'analyse ne compte que les objets à l\'intérieur. Vous pouvez en tracer plusieurs.'),
-      h('div', { style: 'margin:6px 0' }, nR ? nR + ' région(s), ' + (a * k * k).toFixed(P.scale ? 1 : 0) + ' ' + (P.scale ? P.scale.unit + '²' : 'px²') + ', ' + nObj + ' objet(s)' + (mm2 ? ', ' + (nObj / mm2).toFixed(0) + ' objets / mm²' : '') : 'Aucune région : toute l\'image est analysée.'),
-      row(h('button', { class: 'sm', onclick: function () { if (cur()) { cur().regions = []; schedule(); mlPanel(); } } }, 'Effacer les régions')));
+    regionPanel(p, img, row);
   }
 }
 /* ---- crochets appelés par le visualiseur ---- */
 var LXT = window.LXT = {
   down: function (e, p, img) { var t = state.tool; if (t !== 'train' && t !== 'class' && t !== 'region') return false; if (e.button === 1 || (e.shiftKey && t !== 'class')) return false;
-    if (t === 'train') { MLS.stroke = { x: p.x, y: p.y }; mlPaint(img, p.x, p.y, p.x, p.y, MLS.cur); draw(); return true; }
-    if (t === 'region') { MLS.lasso = [[p.x, p.y]]; return true; }
+    if (t === 'train') { MLS.tk = annBegin(img, 'train'); MLS.stroke = { x: p.x, y: p.y }; mlPaint(img, p.x, p.y, p.x, p.y, MLS.cur); draw(); return true; }
+    if (t === 'region') { MLS.lasso = [[p.x, p.y]]; MLS.l0 = [p.x, p.y]; return true; }
     if (!res || !res.particles) { toast('Lancez d\'abord une détection'); return true; } img.picks = img.picks || [];
     var x = Math.floor(p.x), y = Math.floor(p.y), id = x >= 0 && y >= 0 && x < img.w && y < img.h ? res.particles.labels[y * img.w + x] : 0; if (!id) { toast('Cliquez sur un objet détecté'); return true; }
-    img.picks = img.picks.filter(function (q) { var qx = Math.floor(q.x), qy = Math.floor(q.y); return res.particles.labels[qy * img.w + qx] !== id; }); if (!e.shiftKey) img.picks.push({ x: p.x, y: p.y, c: MLS.ocur });
+    var tkp = annBegin(img, 'picks'); img.picks = img.picks.filter(function (q) { var qx = Math.floor(q.x), qy = Math.floor(q.y); return res.particles.labels[qy * img.w + qx] !== id; }); if (!e.shiftKey) img.picks.push({ x: p.x, y: p.y, c: MLS.ocur }); annEnd(tkp, 'exemple de classe');
     ocRun(img, res); mlPanel(); draw(); return true; },
-  move: function (e, p, img) { if (MLS.stroke) { mlPaint(img, MLS.stroke.x, MLS.stroke.y, p.x, p.y, MLS.cur); MLS.stroke = { x: p.x, y: p.y }; draw(); return true; } if (MLS.lasso) { MLS.lasso.push([p.x, p.y]); draw(); return true; } return false; },
-  up: function () { var img = cur(); if (MLS.stroke) { MLS.stroke = null; mlTrain(true); return true; } if (MLS.lasso) { var L = MLS.lasso; MLS.lasso = null; if (img && L.length > 8) { img.regions = (img.regions || []).concat([L.filter(function (_, i) { return i % 2 === 0; })]); schedule(); } mlPanel(); draw(); return true; } return false; },
+  move: function (e, p, img) { if (MLS.stroke) { mlPaint(img, MLS.stroke.x, MLS.stroke.y, p.x, p.y, MLS.cur); MLS.stroke = { x: p.x, y: p.y }; draw(); return true; } if (MLS.lasso) { if (MLS.shape && MLS.shape !== 'free') MLS.lasso = shapePts(MLS.shape, MLS.l0, [p.x, p.y]); else MLS.lasso.push([p.x, p.y]); draw(); return true; } return false; },
+  up: function () { var img = cur(); if (MLS.stroke) { MLS.stroke = null; annEnd(MLS.tk, 'trait de pinceau'); MLS.tk = null; mlTrain(true); return true; } if (MLS.lasso) { var L = MLS.lasso, free = !MLS.shape || MLS.shape === 'free'; MLS.lasso = null; if (img && (free ? L.length > 8 : regSpan(L) >= 3)) { regionAdd(img, free ? L.filter(function (_, i) { return i % 2 === 0; }) : L); schedule(); } mlPanel(); draw(); return true; } return false; },
   draw: function (g, V2, img) { var t = state.tool, sx = function (x) { return V2.ox + x * V2.s; }, sy = function (y) { return V2.oy + y * V2.s; }, i;
     if (t === 'train' && (img.train || MLS.probFor === img)) { g.imageSmoothingEnabled = false; g.drawImage(mlOverlay(img), V2.ox, V2.oy, img.w * V2.s, img.h * V2.s); }
-    var polys = (img.regions || []).concat(MLS.lasso ? [MLS.lasso] : []); polys.forEach(function (pts) { g.beginPath(); pts.forEach(function (q, j) { if (j) g.lineTo(sx(q[0]), sy(q[1])); else g.moveTo(sx(q[0]), sy(q[1])); }); g.closePath(); g.lineWidth = 2; g.strokeStyle = '#fde047'; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]); g.fillStyle = 'rgba(253,224,71,.06)'; g.fill(); });
+    var polys = (img.regions || []).concat(MLS.lasso ? [MLS.lasso] : []), nR0 = (img.regions || []).length; polys.forEach(function (pts, ri) { var inf = ri < nR0 && img.regInfo ? img.regInfo[ri] : null, col = regColor(inf); g.beginPath(); pts.forEach(function (q, j) { if (j) g.lineTo(sx(q[0]), sy(q[1])); else g.moveTo(sx(q[0]), sy(q[1])); }); g.closePath(); g.lineWidth = MLS.regSel === ri ? 3.5 : 2; g.strokeStyle = 'rgb(' + col.join(',') + ')'; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]); g.fillStyle = 'rgba(' + col.join(',') + ',.06)'; g.fill();
+      if (inf && pts.length) { var tx0 = sx(pts[0][0]) + 5, ty0 = sy(pts[0][1]) - 5; g.font = '700 12px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(inf.name, tx0, ty0); g.fillStyle = 'rgb(' + col.join(',') + ')'; g.fillText(inf.name, tx0, ty0); } });
     if (res && res.particles && res.ocOk) { var rows = res.particles.rows, r = Math.max(2.5, Math.min(7, 3 * V2.s)); for (i = 0; i < rows.length; i++) { var o = rows[i]; if (o.cls === undefined) continue; var c = MLS.ocls[o.cls].c; g.beginPath(); g.arc(sx(o.x), sy(o.y), r, 0, 6.3); g.fillStyle = 'rgb(' + c.join(',') + ')'; g.fill(); g.lineWidth = res.ocPicks[o.id] !== undefined ? 2.5 : 1; g.strokeStyle = res.ocPicks[o.id] !== undefined ? '#fff' : 'rgba(0,0,0,.6)'; g.stroke(); } } },
-  afterRun: function (img, r) { ocRun(img, r); mlPanel(); },
+  afterRun: function (img, r) { ocRun(img, r); if (r && r.particles) { if (img.regions && img.regions.length) regionStats(img, r); else r.particles.rows.forEach(function (o) { delete o.region; }); } mlPanel(); },
   tool: function () { mlPanel(); var img = cur(); if (state.tool === 'train' && img && img.train && MLS.probFor !== img) mlTrain(true); },
   train: mlTrain, apply: mlApply, state: MLS, paint: mlPaint, panel: mlPanel
 };

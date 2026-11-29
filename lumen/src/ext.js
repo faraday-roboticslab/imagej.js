@@ -15,7 +15,8 @@ X.save = async function (filename, data) {
 function frameRGBA(r, fr) { return fr.rgba ? fr.rgba : IO.rgbaFromRaw(fr.raw, r.w, r.h, r.dmin, r.dmax); }
 function addFromTiff(name, r) {
   var f0 = r.frames[0], multi = r.frames.length > 1;
-  if (r.meta.pixel && !P.scale) { P.scale = { ppu: r.meta.pixel.ppu, unit: r.meta.pixel.unit }; toast('Échelle lue dans le fichier : 1 px = ' + (1 / r.meta.pixel.ppu).toPrecision(4) + ' ' + r.meta.pixel.unit); }
+  /* chaque image garde l'échelle écrite dans son propre fichier */
+  if (r.meta.pixel && !pendScale) { pendScale = { ppu: r.meta.pixel.ppu, unit: r.meta.pixel.unit }; toast('Échelle lue dans le fichier : 1 px = ' + (1 / r.meta.pixel.ppu).toPrecision(4) + ' ' + r.meta.pixel.unit); }
   addImage(name, r.w, r.h, frameRGBA(r, f0), { raw: f0.raw || null, maxv: r.maxv, minv: r.minv, satv: r.satv, bits: r.bits, stack: multi ? { frames: r.frames, meta: r.meta, r: r } : null });
   if (multi) { toast('Pile de ' + r.frames.length + ' plans : Z ' + r.meta.nz + ' · T ' + r.meta.nt + ' · C ' + r.meta.nc + ' (panneau « Pile »)'); }
 }
@@ -45,8 +46,10 @@ function planeData(img, z, t, c, proj) {
   return { raw: fr.raw || null, rgba: frameRGBA(r, fr) };
 }
 function setPlane(img, z, t, c, proj) {
-  var d = planeData(img, z, t, c, proj);
-  img.raw = d.raw; img.rgba = new Uint8ClampedArray(d.rgba); img.plane = { z: z, t: t, c: c, proj: proj || 'none' };
+  var d = planeData(img, z, t, c, proj), comp = !!(img.plane && img.plane.comp) && img.stack.meta.nc > 1, cr = null;
+  /* vue composite : tous les canaux en couleurs à l'écran, l'analyse reste faite sur le canal choisi */
+  if (comp) { var pls = []; for (var cc = 0; cc < img.stack.meta.nc; cc++) { var dd = planeData(img, z, t, cc, proj); if (!dd.raw) { pls = null; break; } pls.push(dd.raw); } if (pls) cr = IO.composite(pls, img.w, img.h); }
+  img.raw = d.raw; img.rgba = cr || new Uint8ClampedArray(d.rgba); img.plane = { z: z, t: t, c: c, proj: proj || 'none', comp: comp };
   img.canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.rgba), img.w, img.h), 0, 0);
   renderImages(); refresh();
 }
@@ -64,6 +67,7 @@ function renderStack() {
     box.append(h('label', {}, lbl), h('div', { class: 'rg' }, h('input', { type: 'range', min: 0, max: max - 1, step: 1, value: pl[key], oninput: function () { val.textContent = (+this.value + 1) + ' / ' + max; }, onchange: function () { pl[key] = +this.value; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }), val));
   }
   slider('Profondeur Z', 'z', M.nz); slider('Temps T', 't', M.nt); slider('Canal C', 'c', M.nc);
+  if (M.nc > 1 && img.stack.frames[0].raw) box.append(h('label', {}, 'Composite'), h('label', { class: 'row', style: 'color:var(--text)' }, h('input', { type: 'checkbox', checked: !!pl.comp, 'aria-label': 'Vue composite', onchange: function () { pl.comp = this.checked; img.plane = pl; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }), M.nc === 2 ? 'canaux en vert et magenta' : 'un canal par couleur'));
   if (M.nz > 1) box.append(h('label', {}, 'Projection sur Z'), h('select', { onchange: function () { pl.proj = this.value; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }, [['none', 'Aucune (plan seul)'], ['max', 'Intensité maximale'], ['mean', 'Moyenne']].map(function (o) { return h('option', { value: o[0], selected: pl.proj === o[0] }, o[1]); })));
   box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nt > 1 ? h('button', { class: 'sm', onclick: function () { trackObjects(); } }, '🛰️ Suivre dans le temps') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: function () { view3D(); } }, '🧊 Vue 3D') : null, M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
   box.append(h('div', { class: 'tip' }, 'Origine des dimensions : ' + (M.source === 'ome' ? 'OME-TIFF' : M.source === 'imagej' ? 'ImageJ' : M.source === 'czi' ? 'Zeiss CZI' + (M.channels ? ' (canaux : ' + M.channels.join(', ') + ')' : '') : M.source === 'lif' ? 'Leica LIF' + (M.extraDims && M.extraDims.length ? ' (axe T = ' + M.extraDims.join(' × ') + ')' : '') : M.source === 'nd2' ? 'Nikon ND2 (boucles ' + (M.loops || '–') + ')' : /zarr/.test(M.source) ? 'OME-Zarr' : 'à déduire du fichier (toutes les pages traitées comme des plans Z)') + (M.pixel ? ' · 1 px = ' + (1 / M.pixel.ppu).toPrecision(4) + ' ' + M.pixel.unit : '') + (M.zstep ? ' · pas en Z : ' + M.zstep : '') + '.'));
@@ -134,17 +138,20 @@ async function addFiles(files) {
     try {
       var tiff = /\.tiff?$/i.test(f.name) || /\.ome\.tiff?$/i.test(f.name) || f.type === 'image/tiff';
       if (/\.onnx$/i.test(f.name)) { await loadOnnx(f); continue; }
+      if (/\.lumen$/i.test(f.name)) { await projectOpen(await f.arrayBuffer(), f.name); continue; }
+      if (/\.json$/i.test(f.name)) { var jo = JSON.parse(await f.text()); if (jo && jo.lumenTP) tpStart(jo); else if (jo && Array.isArray(jo.steps)) { var js = sanitize(jo); if (js.hasCode) throw new Error('ce pipeline contient du code : importez-le par Pipeline > Importer un pipeline pour le vérifier d\'abord'); P.steps = js.steps; if (js.scale) P.scale = js.scale; renderSteps(); schedule(); toast('Pipeline importé ✓'); } else throw new Error('fichier JSON non reconnu : LUMEN attend un pipeline ou un TP'); continue; }
       if (/\.geojson$/i.test(f.name)) { await importGeoJSON(f); continue; }
       if (/\.(czi|lif|nd2)$/i.test(f.name)) { n += await openNative(f); continue; }
       if (/\.(svs|ndpi|scn|bif|qptiff)$/i.test(f.name) || (tiff && (f.size > 60e6))) { if (await maybeSlide(f)) continue; }
       if (/\.(oib|oif|lsm|vsi|mrxs|ims|lei|zvi)$/i.test(f.name)) { bioFormats(f.name); continue; }
+      if (ITKX.EXT.test(f.name)) { await itkOpen(f); n++; continue; }
       if (/\.(ijm|groovy|py|jy)$/i.test(f.name)) { loadScript(f.name, await f.text()); continue; }
-      if (new RegExp('\\.(' + IO.formats.EXT2.join('|').replace(/\./g, '\\.') + ')$', 'i').test(f.name)) { addFromTiff(f.name, IO.formats.read2(await f.arrayBuffer(), f.name)); n++; continue; }
+      if (new RegExp('\\.(' + IO.formats.EXT2.join('|').replace(/\./g, '\\.') + ')$', 'i').test(f.name)) { try { addFromTiff(f.name, IO.formats.read2(await f.arrayBuffer(), f.name)); } catch (e2) { /* DICOM compressé (JPEG, JPEG 2000, JPEG-LS, RLE) : décodé par ITK-Wasm */ if (/DICOM compressé/.test(e2.message)) await itkOpen(f); else throw e2; } n++; continue; }
       if (/\.js$/i.test(f.name)) { var src = await f.text(); await addPlugin(src, true); continue; }
       if (tiff) addFromTiff(f.name, IO.readTiff(await f.arrayBuffer(), {}));
       else { var im; try { im = await decodeBitmap(f); } catch (eb) { var bb = await f.arrayBuffer(); if (IO.formats.sniff2(bb, f.name)) { addFromTiff(f.name, IO.formats.read2(bb, f.name)); n++; continue; } throw new Error('format non reconnu ; pour un fichier sans en-tête : menu Fichier > Importer un fichier brut'); } addImage(f.name, im.w, im.h, im.rgba, { jpeg: /\.jpe?g$/i.test(f.name) || f.type === 'image/jpeg' }); }
       n++;
-    } catch (e) { toast('Lecture impossible : ' + f.name + ' (' + String(e.message || e).slice(0, 90) + ')'); }
+    } catch (e) { X.errors.push({ t: new Date().toISOString(), ctx: f.name, raw: String(e && e.stack || e) }); toast('Lecture impossible : ' + f.name + '. ' + X.friendly(e, 'fichier')); }
   }
   if (n) toast(n + ' image(s) chargée(s)');
 }
@@ -232,6 +239,9 @@ async function exportPack() {
     var n = s3.w * s3.h, planes = [], z; for (z = 0; z < s3.nz; z++) { var pz = new Uint16Array(n), L = s3.out.A.labels; for (i = 0; i < n; i++) pz[i] = Math.min(65535, L[z * n + i]); planes.push(pz); }
     files.push({ name: 'etiquettes_3d.tif', data: IO.writeTiff(planes, s3.w, s3.h, Object.assign({}, ropt, { zstep: img.stack && img.stack.meta.zstep })) });
   }
+  rows.forEach(function (r) { if (r.cls !== undefined) { r.clsName = TR(MLS.ocls[r.cls].n); r.clsColor = MLS.ocls[r.cls].c; } else { delete r.clsName; delete r.clsColor; } });
+  if (res.ocOk) { files = files.filter(function (f) { return !/^qupath_/.test(f.name); }); files.push({ name: 'qupath_objets.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px', img.kint, img.minv)) }, { name: 'qupath_annotations.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px', img.kint, img.minv, 'annotation')) }); }
+  (await packExtras(img, rows, labels)).forEach(function (f) { files.push(f); });
   var zip = IO.zip(files); if (await X.save('lumen_pack_' + base + '.zip', zip)) X.missions.award('report');
 }
 function readme(base) {
@@ -245,7 +255,11 @@ function readme(base) {
     'fiji_pipeline.ijm : équivalent APPROXIMATIF du pipeline pour ImageJ/Fiji. Comparez les comptages avant de conclure.',
     'lumen_pipeline.py : script autonome (NumPy, SciPy, scikit-image) qui rejoue le pipeline hors du navigateur : python lumen_pipeline.py image.tif',
     'pipeline.json et rapport.md : pipeline complet et rapport reproductible.',
-    'etiquettes_3d.tif (si présent) : étiquettes de l\'analyse 3D, une page par plan Z.', '',
+    'etiquettes_3d.tif (si présent) : étiquettes de l\'analyse 3D, une page par plan Z.',
+    'image.ome.tif et etiquettes.ome.tif : image d\'origine et étiquettes au format OME-TIFF (taille physique des pixels et traçabilité dans les métadonnées OME-XML).',
+    'provenance.json : version de LUMEN, empreinte du pipeline, paramètres de chaque étape, empreinte SHA-256 des pixels de l\'image, échelle, date.',
+    'qupath_regions.geojson et mesures_par_region.csv (si des régions sont tracées) : régions nommées et classées, mesures par région.',
+    'classes.csv (si des objets sont classés) : classe et confiance de chaque objet ; les classes figurent aussi dans les GeoJSON.', '',
     'Statut des tests : la lecture/écriture TIFF, le ZIP et le script Python ont été vérifiés contre tifffile, zipfile, NumPy et scikit-image. Les imports dans QuPath et Fiji suivent les formats documentés mais n\'ont pas été testés dans ces logiciels.'].join('\n');
 }
 function interopModal() {

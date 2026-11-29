@@ -32,13 +32,25 @@ F.readSTK = function (buf) { var u8 = new Uint8Array(buf), dv = new DataView(buf
   var type = bps === 8 ? 'u8' : bps === 16 ? 'u16' : null; if (!type) throw new Error('STK ' + bps + ' bits : non pris en charge'); var fr = planes(u8, strips[0], w, h, np, type, le);
   return F.finish(w, h, fr, meta(1, np, 1, 'stk')); };
 
+/* ---- images décodées par ITK-Wasm (Apache-2.0) : conversion vers le format interne de LUMEN ---- */
+F.fromItk = function (im, ext) {
+  var t = im.imageType, dim = t.dimension, comp = t.components || 1, sz = im.size, w = sz[0], h = sz[1], nz = dim > 2 ? sz[2] : 1, nt = dim > 3 ? sz[3] : 1, d = im.data, n = w * h, np = nz * nt, fr = [], k, c, i; limit(np * comp, w, h);
+  var conv = function (a) { if (a instanceof Uint8Array || a instanceof Uint16Array || a instanceof Float32Array) return a; var o = new Float32Array(a.length); for (var j = 0; j < a.length; j++) o[j] = Number(a[j]); return o; };
+  var rgb = (t.pixelType === 'RGB' || t.pixelType === 'RGBA') && d instanceof Uint8Array && comp >= 3;
+  if (rgb) for (k = 0; k < np; k++) { var px4 = new Uint8ClampedArray(n * 4); for (i = 0; i < n; i++) { var q = (k * n + i) * comp; px4[i * 4] = d[q]; px4[i * 4 + 1] = d[q + 1]; px4[i * 4 + 2] = d[q + 2]; px4[i * 4 + 3] = 255; } fr.push({ rgba: px4 }); }
+  else for (c = 0; c < comp; c++) for (k = 0; k < np; k++) { var a = new d.constructor(n); if (comp === 1) a.set(d.subarray(k * n, (k + 1) * n)); else for (i = 0; i < n; i++) a[i] = d[(k * n + i) * comp + c]; a = conv(a); fr.push({ raw: a, bits: bitsOf(a) }); }
+  /* ITK exprime l'espacement en millimètres */
+  var sp = im.spacing || [], px = sp[0] > 0 && sp[0] !== 1 ? { ppu: 1 / sp[0], unit: 'mm' } : null, m = meta(nz, nt, rgb ? 1 : comp, 'itk', px);
+  m.order = 'XYZTC'; if (dim > 2 && sp[2] > 0 && sp[2] !== 1) m.zstep = sp[2]; return F.finish(w, h, fr, m);
+};
+
 /* ---- MRC / CCP4 (cryo-microscopie électronique) et DeltaVision ---- */
 F.readMRC = function (buf) { var u8 = new Uint8Array(buf), dv = new DataView(buf), dvMagicLE = dv.getInt16(96, true), dvMagicBE = dv.getInt16(96, false), isDV = dvMagicLE === -16224 || dvMagicBE === -16224, le;
   if (isDV) le = dvMagicLE === -16224; else { var st = u8[212]; le = st === 0x44 ? true : st === 0x11 ? false : (dv.getInt32(0, true) > 0 && dv.getInt32(0, true) < 65536); }
   var nx = dv.getInt32(0, le), ny = dv.getInt32(4, le), nz = dv.getInt32(8, le), mode = dv.getInt32(12, le), ext = dv.getInt32(92, le), type = { 0: isDV ? 'u8' : 'i8', 1: 'i16', 2: 'f32', 6: 'u16', 7: 'i32' }[mode];
   if (!type) throw new Error((isDV ? 'DeltaVision' : 'MRC') + ' : mode de pixel ' + mode + ' non pris en charge'); if (!isDV && mode === 0 && ascii(u8, 208, 4) !== 'MAP ') type = 'u8';
   var fr = planes(u8, 1024 + ext, nx, ny, nz, type, le), m;
-  if (isDV) { var nt = Math.max(1, dv.getInt16(180, le)), seq = dv.getInt16(182, le), nw = Math.max(1, dv.getInt16(196, le)), nzz = Math.max(1, Math.round(nz / (nt * nw))); m = meta(nzz, nt, nw, 'dv'); m.order = seq === 0 ? 'XYZTC' : seq === 1 ? 'XYCZT' : 'XYZCT'; }
+  if (isDV) { var nt = Math.max(1, dv.getInt16(180, le)), seq = dv.getInt16(182, le), nw = Math.max(1, dv.getInt16(196, le)), nzz = Math.max(1, Math.round(nz / (nt * nw))); var ddx = dv.getFloat32(40, le), ddz = dv.getFloat32(48, le); /* DeltaVision : taille du pixel en µm aux octets 40 à 48 */ m = meta(nzz, nt, nw, 'dv', ddx > 0 && ddx < 1e4 ? { ppu: 1 / ddx, unit: 'µm' } : null); if (ddz > 0 && ddz < 1e4) m.zstep = ddz; m.order = seq === 0 ? 'XYZTC' : seq === 1 ? 'XYCZT' : 'XYZCT'; }
   else { var cx = dv.getFloat32(40, le), mx = dv.getInt32(28, le), px = mx > 0 && cx > 0 ? cx / mx / 10 : 0; m = meta(nz, 1, 1, 'mrc', px ? { ppu: 1 / px, unit: 'nm' } : null); }
   return F.finish(nx, ny, fr, m); };
 

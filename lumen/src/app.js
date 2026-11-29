@@ -1,6 +1,8 @@
 (function () {
 'use strict';
 var C = LumenCore, X = window.LX, $ = X.$, $$ = X.$$, h = X.h, fmt = X.fmt, toast = X.toast, E = X.engine;
+function TR(s) { return X.tr(s); }
+function L2(fr, en) { return X.lang === 'en' ? en : fr; }
 
 /* ================= pipeline : schéma des opérations ================= */
 var THR_M = [['otsu', 'Otsu (auto)'], ['li', 'Li (auto)'], ['triangle', 'Triangle (auto)'], ['isodata', 'IsoData (auto)'], ['adaptive', 'Local adaptatif'], ['manual', 'Manuel']].concat(IJT.METHODS.map(function (m) { return ['ij_' + m, 'ImageJ : ' + m]; }));
@@ -73,10 +75,12 @@ var PRESETS = {
 };
 
 /* ================= état ================= */
-var P = { scale: null, steps: PRESETS.nuclei() };
+var P = { steps: PRESETS.nuclei() }, pendScale = null;
+/* l'échelle appartient à l'image : P.scale lit et écrit celle de l'image courante (ou celle de la prochaine image si aucune n'est ouverte) */
+Object.defineProperty(P, 'scale', { enumerable: true, get: function () { var im = state.images[state.cur]; return im ? im.scale || null : pendScale; }, set: function (v) { var im = state.images[state.cur]; if (im) im.scale = v || null; else pendScale = v || null; } });
 var state = { images: [], cur: -1, tool: 'pan', view: 'overlay', sel: 0, lang: 'fr', live: null, calLine: null, batch: null, blind: false, errors: false, numbers: true, sweep: null, report: false };
 var res = null, V = { s: 1, ox: 0, oy: 0 }, dispCanvas = null;
-var hist = [], hIdx = -1, applying = false;
+var applying = false;
 function cur() { return state.images[state.cur]; }
 function dname(i) { return state.blind ? 'S' + (i < 9 ? '0' : '') + (i + 1) : state.images[i].name; }
 
@@ -84,7 +88,7 @@ function dname(i) { return state.blind ? 'S' + (i < 9 ? '0' : '') + (i + 1) : st
 async function runJS(img, pl) {
   var w = img.w, ht = img.h;
   var base = function (ch) { return img.raw ? C.fromRaw(img.raw, img.maxv, img.minv || 0) : C.toChannel(img.rgba, w, ht, ch); };
-  var gray = base('gray'), meas = gray, mask = null, hs = null, thr = null, particles = null, info = [], warn = [];
+  var gray = base('gray'), meas = gray, mask = null, hs = null, thr = null, particles = null, info = [], warn = [], SC = 'scale' in img ? img.scale : P.scale;
   var si0 = function (i) { for (var q = 0; q < i; q++) { var s0 = pl.steps[q]; if (s0.on === false) continue; if (s0.op !== 'channel' || s0.conv === 'ij') return false; } return true; }; /* vrai si l'image est encore l'originale */
   var stepFn = async function (st, i) {
     if (st.on === false) { info[i] = null; return; }
@@ -94,11 +98,11 @@ async function runJS(img, pl) {
       case 'background': if (st.method === 'ij') { gray = IJB.subtract(IJ8.ints(gray), w, ht, st.radius, 255, { light: st.bg === 'light' }); info[i] = { text: 'rolling ball ImageJ' }; } else gray = C.flatten(gray, w, ht, st.radius); mask = null; break;
       case 'blur': gray = st.mode === 'ij' ? IJG.blur(IJ8.ints(gray), w, ht, st.sigma, 255) : C.blur(gray, w, ht, st.sigma); mask = null; break;
       case 'filter': { var g8 = IJ8.ints(gray); gray = st.kind === 'unsharp' ? IJG.unsharp(g8, w, ht, st.radius, st.weight, 255) : IJG.rank(g8, w, ht, st.radius, st.kind, 255); mask = null; info[i] = { text: st.kind === 'unsharp' ? 'Unsharp Mask ImageJ' : st.kind === 'mean' ? 'moyen ImageJ' : 'médian ImageJ' }; break; }
-      case 'deconv': { var sg = st.sigma; if (st.psf === 'optique') { if (P.scale && /^(µm|um|nm|mm)$/.test(P.scale.unit)) { var nmpx = (P.scale.unit === 'nm' ? 1 : P.scale.unit === 'mm' ? 1e6 : 1000) / P.scale.ppu; sg = SCI.psfSigma(st.na, st.lambda, nmpx).xy; } else warn.push('Étape ' + (i + 1) + ' : calibrez l\'image (µm) pour calculer la PSF depuis l\'optique ; sigma manuel utilisé'); }
+      case 'deconv': { var sg = st.sigma; if (st.psf === 'optique') { if (SC && /^(µm|um|nm|mm)$/.test(SC.unit)) { var nmpx = (SC.unit === 'nm' ? 1 : SC.unit === 'mm' ? 1e6 : 1000) / SC.ppu; sg = SCI.psfSigma(st.na, st.lambda, nmpx).xy; } else warn.push('Étape ' + (i + 1) + ' : calibrez l\'image (µm) pour calculer la PSF depuis l\'optique ; sigma manuel utilisé'); }
         sg = Math.max(0.3, Math.min(12, sg)); var dn = new Float64Array(gray.length), dq; for (dq = 0; dq < dn.length; dq++) dn[dq] = Math.max(0, gray[dq]) / 255; var de = SCI.deconvolve(dn, [w, ht], SCI.gaussPSF(sg), st.iter); gray = new Float32Array(de.length); for (dq = 0; dq < de.length; dq++) gray[dq] = de[dq] * 255; mask = null; info[i] = { text: 'sigma ' + sg.toFixed(2) + ' px, ' + st.iter + ' itérations' }; break; }
-      case 'pixelclf': { var pc = runPixelClf(st, img, w, ht); if (pc.error) { warn.push('Étape ' + (i + 1) + ' : ' + pc.error); info[i] = { text: 'erreur' }; break; } mask = pc.mask; hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: pc.text }; break; }
+      case 'pixelclf': { var pc = runPixelClf(st, img, w, ht); if (pc.error) { warn.push('Étape ' + (i + 1) + ' : ' + pc.error); info[i] = { text: 'erreur' }; break; } mask = pc.mask; hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright', src: 'clf' }; info[i] = { text: pc.text }; break; }
       case 'stain': { var sn = runStain(st, img, w, ht); if (sn.error) { warn.push('Étape ' + (i + 1) + ' : ' + sn.error); info[i] = { text: 'ignoré' }; break; } gray = sn.gray; meas = gray; mask = null; info[i] = { text: sn.text }; break; }
-      case 'script': { var sr = await runScriptStep(st, i, img, gray, w, ht, si0(i)); if (sr.error) { warn.push('Étape ' + (i + 1) + ' : ' + sr.error); info[i] = { text: 'erreur' }; break; } gray = sr.gray; meas = sr.gray; mask = sr.mask; hs = C.hist(gray); thr = mask ? { t: null, otsu: C.otsu(hs), objects: 'bright' } : null; if (sr.particles) particles = { rows: sr.particles.rows, labels: sr.particles.labels, summary: C.summary(sr.particles.rows, w, ht) }; info[i] = { text: sr.text }; break; }
+      case 'script': { var hPre = C.hist(gray); var sr = await runScriptStep(st, i, img, gray, w, ht, si0(i)); if (sr.error) { warn.push('Étape ' + (i + 1) + ' : ' + sr.error); info[i] = { text: 'erreur' }; break; } gray = sr.gray; meas = sr.gray; mask = sr.mask; /* masque produit par le script : l'histogramme reste celui de l'image avant le script, pas celui du masque (deux barres) */ hs = mask ? hPre : C.hist(gray); thr = mask ? { t: null, otsu: C.otsu(hs), objects: 'bright', src: 'script' } : null; if (sr.particles) particles = { rows: sr.particles.rows, labels: sr.particles.labels, summary: C.summary(sr.particles.rows, w, ht) }; info[i] = { text: sr.text }; break; }
       case 'bc': gray = C.brightnessContrast(gray, st.b, st.c); mask = null; break;
       case 'invert': gray = C.invert(gray); mask = null; break;
       case 'threshold':
@@ -123,27 +127,27 @@ async function runJS(img, pl) {
           if (pd.def.kind === 'gray') { gray = await PL.run(st.pid, gray, w, ht, st.params); mask = null; info[i] = { text: pd.def.name }; }
           else if (pd.def.kind === 'mask') { if (need()) { mask = await PL.run(st.pid, mask, w, ht, st.params); info[i] = { text: pd.def.name }; } }
           else { mask = await PL.run(st.pid, gray, w, ht, st.params); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: pd.def.name + ' (segmentation)' }; }
-        } catch (e2) { warn.push('Étape ' + (i + 1) + ' : ' + e2.message); info[i] = { text: 'erreur' }; }
+        } catch (e2) { warn.push('Étape ' + (i + 1) + ' : ' + X.friendly(e2, 'plugin')); info[i] = { text: 'erreur' }; }
         break;
       }
       case 'cellpose':
         try {
           var cpo = await ONX.cellpose(gray, w, ht, st, function (m) { var e = document.getElementById('stPos'); if (e) e.textContent = m; }), e5 = document.getElementById('stPos'); if (e5 && /Cellpose/.test(e5.textContent)) e5.textContent = 'Prêt';
-          mask = C.labelsToMask(cpo.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: cpo.n + ' cellules détectées' };
-        } catch (e6) { warn.push('Étape ' + (i + 1) + ' : ' + e6.message); info[i] = { text: 'erreur' }; }
+          mask = C.labelsToMask(cpo.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright', src: 'seg' }; info[i] = { text: cpo.n + ' cellules détectées' };
+        } catch (e6) { warn.push('Étape ' + (i + 1) + ' : ' + X.friendly(e6, 'modèle')); info[i] = { text: 'erreur' }; }
         break;
       case 'stardist':
         try {
           var sdSrc = st.kind === 'he' ? { rgba: img.raw ? null : img.rgba } : { gray: gray }, sd = await ONX.stardist(sdSrc, w, ht, st, function (m) { var e = document.getElementById('stPos'); if (e) e.textContent = m; });
-          var e0 = document.getElementById('stPos'); if (e0 && /StarDist|réseau/.test(e0.textContent)) e0.textContent = 'Prêt'; mask = C.labelsToMask(sd.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' }; info[i] = { text: sd.n + ' noyaux détectés' };
-        } catch (e4) { warn.push('Étape ' + (i + 1) + ' : ' + e4.message); info[i] = { text: 'erreur' }; }
+          var e0 = document.getElementById('stPos'); if (e0 && /StarDist|réseau/.test(e0.textContent)) e0.textContent = 'Prêt'; mask = C.labelsToMask(sd.labels, w, ht); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright', src: 'seg' }; info[i] = { text: sd.n + ' noyaux détectés' };
+        } catch (e4) { warn.push('Étape ' + (i + 1) + ' : ' + X.friendly(e4, 'modèle')); info[i] = { text: 'erreur' }; }
         break;
       case 'onnx':
         try {
           var op = Object.assign({}, st, { ch: +st.ch, tile: +st.tile, mult: +st.mult, outCh: +st.outCh });
-          mask = await ONX.run(gray, w, ht, op); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright' };
+          mask = await ONX.run(gray, w, ht, op); hs = C.hist(gray); thr = { t: null, otsu: C.otsu(hs), objects: 'bright', src: 'seg' };
           var onc = 0, oq; for (oq = 0; oq < mask.length; oq++) onc += mask[oq]; info[i] = { text: (onc / mask.length * 100).toFixed(1) + ' % de pixels positifs' };
-        } catch (e3) { warn.push('Étape ' + (i + 1) + ' : ' + e3.message); info[i] = { text: 'erreur' }; }
+        } catch (e3) { warn.push('Étape ' + (i + 1) + ' : ' + X.friendly(e3, 'modèle')); info[i] = { text: 'erreur' }; }
         break;
       case 'pycode': warn.push('Étape ' + (i + 1) + ' : code Python ignoré par le moteur JavaScript (chargez le moteur Python)'); info[i] = { text: 'ignoré (moteur JS)' }; break;
       case 'analyze':
@@ -155,17 +159,48 @@ async function runJS(img, pl) {
         break;
     }
   };
-  for (var si = 0; si < pl.steps.length; si++) await stepFn(pl.steps[si], si);
+  /* un calcul périmé s'arrête entre deux étapes, et le fil principal respire pendant les longs pipelines */
+  var tY = Date.now();
+  for (var si = 0; si < pl.steps.length; si++) { if (pl.cancel && pl.cancel()) throw { cancelled: true }; await stepFn(pl.steps[si], si); if (pl.cancel && Date.now() - tY > 40) { await new Promise(function (ry) { setTimeout(ry, 0); }); tY = Date.now(); } }
   if (!hs) hs = C.hist(gray);
   return { gray: gray, mask: mask, hist: hs, thr: thr, particles: particles, info: info, warn: warn, engine: 'js' };
 }
-async function execute(img, pl) {
+/* ---- calcul hors du fil principal : le même code que runJS, exécuté dans un Worker pour les pipelines sans plugin ni réseau de neurones ---- */
+var PW = { w: null, busy: null, queue: Promise.resolve(), seq: 0, off: false, key: null, min: 250000, runs: 0 };
+var PURE = { channel: 1, background: 1, blur: 1, filter: 1, deconv: 1, bc: 1, invert: 1, threshold: 1, morph: 1, fill: 1, watershed: 1, analyze: 1, stain: 1, pixelclf: 1 };
+function pwOk(img, pl) { return !PW.off && typeof Worker !== 'undefined' && img.w * img.h >= PW.min && pl.steps.every(function (s) { return s.on === false || PURE[s.op]; }); }
+function pwSource() {
+  var core = document.getElementById('lxcore'); if (!core) return null;
+  return 'var window=self;' + core.textContent + '\nvar C=LumenCore,P={scale:null};\n' + [mlSigmas, mlGray, mlFeatures, runPixelClf, runStain, runJS].map(String).join('\n') +
+    '\nvar IMG=null;self.onmessage=async function(e){var m=e.data;try{if(m.img)IMG=m.img;IMG.regions=m.regions;IMG.scale=m.scale;var r=await runJS(IMG,{steps:m.steps});var tr=[],seen=[];[r.gray,r.mask,r.particles&&r.particles.labels].forEach(function(a){if(a&&a.buffer&&seen.indexOf(a.buffer)<0){seen.push(a.buffer);tr.push(a.buffer);}});self.postMessage({id:m.id,r:r},tr);}catch(err){self.postMessage({id:m.id,err:String(err&&err.message||err)});}};';
+}
+function pwKill(reason) { var b = PW.busy; PW.busy = null; PW.key = null; if (PW.w) { try { PW.w.terminate(); } catch (e) { /* déjà arrêté */ } PW.w = null; } if (b) b.reject(reason); }
+function pwStart(img, pl, tag) {
+  return new Promise(function (resolve, reject) {
+    try {
+      if (!PW.w) { var src = pwSource(); if (!src) throw new Error('code du moteur introuvable'); PW.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); PW.key = null;
+        PW.w.onmessage = function (e) { var b = PW.busy; if (!b || e.data.id !== b.id) return; PW.busy = null; if (e.data.err) b.reject(new Error(e.data.err)); else { PW.runs++; b.resolve(e.data.r); } };
+        PW.w.onerror = function () { PW.off = true; pwKill(new Error('worker indisponible')); }; }
+      var src0 = img.raw || img.rgba, send = PW.key !== src0, id = ++PW.seq; PW.busy = { id: id, tag: tag, resolve: resolve, reject: reject };
+      PW.w.postMessage({ id: id, img: send ? { name: img.name, w: img.w, h: img.h, rgba: img.rgba, raw: img.raw, maxv: img.maxv, minv: img.minv, kint: img.kint, bits: img.bits } : null, regions: img.regions || [], scale: 'scale' in img ? img.scale : P.scale, steps: pl.steps });
+      PW.key = src0;
+    } catch (e) { PW.off = true; PW.busy = null; reject(e); }
+  });
+}
+/* un réglage qui change pendant un calcul en direct interrompt ce calcul : l'interface ne reste jamais bloquée sur un résultat périmé */
+function pwRun(img, pl, tag) {
+  if (tag === 'live' && PW.busy && PW.busy.tag === 'live') pwKill({ cancelled: true });
+  var run = function () { return pwStart(img, pl, tag); }, p = PW.queue.then(run, run); PW.queue = p.catch(function () {}); return p;
+}
+async function execute(img, pl, tag) {
   var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose' || s.op === 'script' || s.op === 'pixelclf' || s.op === 'stain' || s.op === 'deconv' || s.op === 'filter' || s.impl === 'ij' || s.conv === 'ij' || s.mode === 'ij' || s.method === 'ij' || /^ij_/.test(s.method || '')); });
   if (E.mode === 'py' && E.ready && !needJS) {
     try { await new Promise(function (r) { setTimeout(r, 0); }); return E.run(img, pl.steps); }
     catch (e) { setEngine('js'); toast('Python indisponible (' + String(e.message || e).slice(0, 60) + ') : retour au moteur JS'); }
   }
-  var rj = await runJS(img, pl);
+  var rj = null;
+  if (pwOk(img, pl)) { try { rj = await pwRun(img, pl, tag || 'job'); } catch (ew) { if (ew && ew.cancelled) throw ew; rj = null; } }
+  if (!rj) rj = await runJS(img, pl);
   if (needJS && E.mode === 'py') rj.warn.push('Plugins et modèles ONNX exécutés par le moteur JavaScript (les étapes de code Python sont alors ignorées)');
   return rj;
 }
@@ -175,27 +210,35 @@ var COLS = [['id', 'ID', '', 0], ['x', 'X', 'l', 2], ['y', 'Y', 'l', 2], ['area'
   ['major', 'Grand axe', 'l', 3], ['minor', 'Petit axe', 'l', 3], ['ar', 'Rapport', '', 3], ['angle', 'Angle (°)', '', 1], ['mean', 'Intensité moy.', '', 2],
   ['intden', 'IntDen', '', 2], ['raw', 'RawIntDen', '', 0], ['ed', 'Diamètre éq.', 'l', 3],
   ['solidity', 'Solidité', '', 3], ['ecc', 'Excentricité', '', 3], ['feret', 'Feret max', 'l', 3], ['minFeret', 'Feret min', 'l', 3], ['round', 'Rondeur', '', 3]];
-function unit() { return P.scale ? P.scale.unit : 'px'; }
-function calRow(r, kint, minv) {
-  var k = P.scale ? 1 / P.scale.ppu : 1, a = r.area * k * k, ki = kint || 1, m = r.mean * ki + (minv || 0);
+function unit(sc) { sc = sc === undefined ? P.scale : sc; return sc ? sc.unit : 'px'; }
+function calRow(r, kint, minv, sc) {
+  sc = sc === undefined ? P.scale : sc; var k = sc ? 1 / sc.ppu : 1, a = r.area * k * k, ki = kint || 1, m = r.mean * ki + (minv || 0);
   var o = { id: r.id, x: r.x * k, y: r.y * k, area: a, perim: r.perim * k, circ: r.circ, major: r.major * k, minor: r.minor * k, ar: r.ar, angle: r.angle, mean: m, intden: a * m, raw: r.rawInt * ki + r.area * (minv || 0), ed: r.ed * k };
   if (r.solidity !== undefined) { o.solidity = r.solidity; o.ecc = r.ecc; o.feret = r.feret * k; } if (r.minFeret !== undefined) { o.minFeret = r.minFeret * k; o.round = r.round; }
   return o;
 }
 function colsFor(rows) { var py = rows && rows.length && rows[0].solidity !== undefined; return COLS.filter(function (c) { return (c[0] === 'minFeret' || c[0] === 'round') ? (rows && rows.length && rows[0].minFeret !== undefined) : (py || ['solidity', 'ecc', 'feret'].indexOf(c[0]) < 0); }); }
-function colLabel(c) { return c[1] + (c[2] === 'l' ? ' (' + unit() + ')' : c[2] === 'a' ? ' (' + unit() + '²)' : ''); }
+function colLabel(c, sc) { var nm = TR(c[1]); return nm + (c[2] === 'l' ? ' (' + unit(sc) + ')' : c[2] === 'a' ? ' (' + unit(sc) + '²)' : ''); }
+function itScale(it) { return it && 'scale' in it ? it.scale : P.scale; }
+function scaleKey(sc) { return sc ? (+sc.ppu.toPrecision(9)) + ' ' + sc.unit : 'px'; }
 function toTable(list, sep) {
-  var cols = colsFor(list.length && list[0].rows), lines = [['Image'].concat(cols.map(colLabel)).join(sep)];
+  var sc0 = itScale(list[0]), mixed = list.some(function (it) { return scaleKey(itScale(it)) !== scaleKey(sc0); });
+  /* objets rattachés à une région ou classés : deux colonnes de plus, seulement dans ce cas */
+  var xReg = list.some(function (it) { return it.rows.some(function (r) { return r.region !== undefined; }); }), xCls = list.some(function (it) { return it.rows.some(function (r) { return r.cls !== undefined; }); });
+  /* échelles différentes dans le lot : les unités de chaque ligne sont écrites dans deux colonnes de plus */
+  var cols = colsFor(list.length && list[0].rows), lines = [[TR('Image')].concat(cols.map(function (c) { return mixed ? TR(c[1]) : colLabel(c, sc0); })).concat(mixed ? [TR('Unité'), TR('Pixels par unité')] : []).concat(xReg ? [TR('Région')] : []).concat(xCls ? [TR('Classe')] : []).join(sep)];
   list.forEach(function (it) {
+    var sc = itScale(it);
     it.rows.forEach(function (r) {
-      var c = calRow(r, it.kint, it.minv);
-      lines.push([it.name].concat(cols.map(function (col) { return col[3] === 0 ? String(Math.round(c[col[0]])) : c[col[0]].toFixed(col[3]); })).join(sep));
+      var c = calRow(r, it.kint, it.minv, sc);
+      lines.push([it.name].concat(cols.map(function (col) { return col[3] === 0 ? String(Math.round(c[col[0]])) : c[col[0]].toFixed(col[3]); })).concat(mixed ? [unit(sc), sc ? String(+sc.ppu.toPrecision(9)) : '1'] : []).concat(xReg ? [r.region || ''] : []).concat(xCls ? [r.cls === undefined ? '' : TR(MLS.ocls[r.cls].n)] : []).join(sep));
     });
   });
   return lines.join('\n');
 }
 function pipeId() {
-  var s = JSON.stringify({ s: P.scale ? { p: +P.scale.ppu.toFixed(6), u: P.scale.unit } : null, st: P.steps.filter(function (x) { return x.on !== false; }) }), hsh = 2166136261;
+  /* empreinte du pipeline seul : l'échelle appartient à chaque image et figure dans la traçabilité des exports */
+  var s = JSON.stringify({ st: P.steps.filter(function (x) { return x.on !== false; }) }), hsh = 2166136261;
   for (var i = 0; i < s.length; i++) { hsh ^= s.charCodeAt(i); hsh = Math.imul(hsh, 16777619); }
   return ((hsh >>> 0).toString(16) + '00000000').slice(0, 8);
 }
@@ -317,11 +360,11 @@ function draw() {
   $('#stZoom').textContent = Math.round(V.s * 100) + ' %';
 }
 function fit() {
-  var img = cur(); if (!img) return; var W = cv.clientWidth, H = cv.clientHeight, s = Math.min(W / img.w, H / img.h) * 0.96;
+  var img = cur(); if (!img) return; var W = cv.clientWidth, H = cv.clientHeight, s = Math.min(W / img.w, H / img.h) * 0.96; V.fit = true;
   V.s = s; V.ox = (W - img.w * s) / 2; V.oy = (H - img.h * s) / 2; draw();
 }
 function zoomAt(px, py, f) {
-  var s2 = Math.max(0.05, Math.min(64, V.s * f)); f = s2 / V.s;
+  var s2 = Math.max(0.05, Math.min(64, V.s * f)); f = s2 / V.s; V.fit = false;
   V.ox = px - (px - V.ox) * f; V.oy = py - (py - V.oy) * f; V.s = s2; draw();
 }
 
@@ -376,7 +419,8 @@ function renderHist() {
     g.strokeStyle = '#ff2bd6'; g.lineWidth = 3; g.beginPath(); g.moveTo((t + 0.5) * bw, 0); g.lineTo((t + 0.5) * bw, H); g.stroke();
     g.fillStyle = '#22d3ee'; g.beginPath(); var ox = (res.thr.otsu + 0.5) * bw; g.moveTo(ox - 7, 0); g.lineTo(ox + 7, 0); g.lineTo(ox, 12); g.fill();
     $('#histTip').textContent = 'Seuil T = ' + t + ' (Otsu = ' + res.thr.otsu + '). Zone magenta : pixels retenus comme objets.';
-  } else if (res.thr) $('#histTip').textContent = 'Seuillage local : le seuil varie dans l\'image. Otsu global de référence = ' + res.thr.otsu + '.';
+  } else if (res.thr && res.thr.src) $('#histTip').textContent = (res.thr.src === 'script' ? 'Objets trouvés par le script' : res.thr.src === 'clf' ? 'Objets trouvés par le classifieur' : 'Objets trouvés par le modèle') + ' : pas de seuil unique. Histogramme de l\'image avant cette étape (Otsu de référence = ' + res.thr.otsu + ').';
+  else if (res.thr) $('#histTip').textContent = 'Seuillage local : le seuil varie dans l\'image. Otsu global de référence = ' + res.thr.otsu + '.';
   else $('#histTip').textContent = 'Échelle racine carrée. Ajoutez un seuillage pour voir le seuil.';
 }
 function areaStats() {
@@ -412,7 +456,7 @@ function renderMeas() {
   img.meas.forEach(function (m, i) {
     var len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1) / (P.scale ? P.scale.ppu : 1), ang = -Math.atan2(m.y2 - m.y1, m.x2 - m.x1) * 180 / Math.PI; if (ang < 0) ang += 180;
     box.append(h('div', { class: 'row', style: 'justify-content:space-between;padding:2px 0' }, h('span', {}, 'L' + (i + 1) + '  ' + len.toFixed(3) + ' ' + unit() + '  ' + ang.toFixed(1) + '°'),
-      h('button', { class: 'sm ghost', onclick: function () { img.meas.splice(i, 1); renderMeas(); draw(); } }, '✕')));
+      h('button', { class: 'sm ghost', title: 'Supprimer cette mesure', onclick: function () { annot(img, 'meas', 'mesure supprimée', function () { img.meas.splice(i, 1); }); renderMeas(); draw(); } }, '✕')));
   });
 }
 
@@ -563,7 +607,7 @@ function renderSteps() {
     var def = OPS[st.op], card = h('div', { class: 'step' + (st.on === false ? ' off' : ''), 'data-cat': def.cat });
     card.append(h('div', { class: 'sh' },
       h('input', { type: 'checkbox', checked: st.on !== false, title: 'Activer / désactiver cette étape', onchange: function () { st.on = this.checked; renderSteps(); schedule(); } }),
-      h('span', { class: 'sn' }, (i + 1) + '. ' + def.name), h('span', { class: 'sp' }),
+      h('span', { class: 'sn' }, (i + 1) + '. ' + TR(def.name)), h('span', { class: 'sp' }),
       h('button', { class: 'ghost', title: 'Monter', onclick: function () { if (i > 0) { P.steps.splice(i - 1, 0, P.steps.splice(i, 1)[0]); renderSteps(); schedule(); } } }, '▲'),
       h('button', { class: 'ghost', title: 'Descendre', onclick: function () { if (i < P.steps.length - 1) { P.steps.splice(i + 1, 0, P.steps.splice(i, 1)[0]); renderSteps(); schedule(); } } }, '▼'),
       h('button', { class: 'ghost', title: 'Supprimer', onclick: function () { P.steps.splice(i, 1); renderSteps(); schedule(); } }, '✕')));
@@ -584,12 +628,16 @@ function renderSteps() {
     box.append(card);
   });
   if (!P.steps.length) box.append(h('div', { class: 'tip' }, 'Pipeline vide. Ajoutez des étapes ci-dessous ou chargez un modèle.'));
-  renderNotes();
+  renderNotes(); syncPreset();
 }
+/* le sélecteur de préréglage reflète toujours le pipeline affiché */
+function presetOf() { var s = JSON.stringify(P.steps), k = null; Object.keys(PRESETS).forEach(function (q) { if (!k && JSON.stringify(PRESETS[q]()) === s) k = q; }); return k; }
+function syncPreset() { var sel = $('#preset'), k = presetOf(); if (!sel) return; var o = sel.querySelector('option[value=custom]'); if (!o) { o = h('option', { value: 'custom' }, 'Pipeline personnalisé (modifié)'); o.hidden = true; sel.append(o); } sel.value = k && sel.querySelector('option[value="' + k + '"]') ? k : 'custom'; var b = $('#bPreset'); if (b) b.textContent = k ? 'Recharger' : 'Charger'; }
 $('#addop').append.apply($('#addop'), Object.keys(OPS).map(function (k) { return h('option', { value: k }, OPS[k].name); }));
 $('#bAdd').onclick = function () { P.steps.push(S($('#addop').value)); renderSteps(); schedule(); };
 function loadPreset(k) { P.steps = PRESETS[k](); renderSteps(); schedule(); }
-$('#bPreset').onclick = function () { loadPreset($('#preset').value); };
+$('#bPreset').onclick = function () { var v = $('#preset').value; if (v === 'custom') { toast('Choisissez un modèle dans la liste'); return; } loadPreset(v); };
+$('#preset').onchange = function () { if (this.value !== 'custom') loadPreset(this.value); };
 $('#bPipeCopy').onclick = function () { X.copy(pipeJSON(), 'Pipeline JSON'); };
 function importPipe() { X.textModal('Importer un pipeline (JSON)', '', function (t) { var o = sanitize(JSON.parse(t)); var go = function () { P.steps = o.steps; if (o.scale) P.scale = o.scale; renderSteps(); schedule(); toast('Pipeline importé ✓'); }; if (o.hasCode) X.modal({ title: '⚠️ Ce pipeline contient du code', body: h('p', {}, 'Il embarque du code (plugin JavaScript ou étape Python) qui sera exécuté localement. Ne continuez que si vous faites confiance à sa source.'), actions: [{ label: 'Importer et exécuter', primary: true, fn: go }, { label: 'Annuler' }] }); else go(); }, 'Importer'); }
 $('#bPipeLoad').onclick = importPipe;
@@ -716,13 +764,30 @@ function importIjm() {
 
 
 /* ================= historique annuler / rétablir ================= */
-function snap() { return JSON.stringify({ scale: P.scale, steps: P.steps }); }
+/* une seule pile pour tout : pipeline, mesures, clics, pinceau, régions, classes, échelle */
+var HS = { u: [], r: [] }, lastSnap = null;
+function snap() { return JSON.stringify({ steps: P.steps }); }
+function hPush(e) { HS.u.push(e); if (HS.u.length > 80) HS.u.shift(); HS.r = []; updUndo(); setTimeout(tutoCheck, 0); }
+function setPipe(s) { applying = true; lastSnap = s; P.steps = JSON.parse(s).steps; renderSteps(); schedule(); }
 function commit() {
-  if (applying) return; var s = snap(); if (hist[hIdx] === s) return;
-  hist = hist.slice(0, hIdx + 1); hist.push(s); if (hist.length > 60) hist.shift(); hIdx = hist.length - 1; updUndo();
+  if (applying) return; var s = snap(); if (lastSnap === null) { lastSnap = s; updUndo(); return; } if (s === lastSnap) return;
+  var a = lastSnap; lastSnap = s; hPush({ label: 'pipeline', undo: function () { setPipe(a); }, redo: function () { setPipe(s); } });
 }
-function updUndo() { $('#bUndo').disabled = hIdx <= 0; $('#bRedo').disabled = hIdx >= hist.length - 1; $('#bUndo').style.opacity = hIdx <= 0 ? 0.35 : 1; $('#bRedo').style.opacity = hIdx >= hist.length - 1 ? 0.35 : 1; }
-function goHist(d) { var n = hIdx + d; if (n < 0 || n >= hist.length) return; hIdx = n; var o = JSON.parse(hist[n]); applying = true; P.scale = o.scale; P.steps = o.steps; renderSteps(); updUndo(); schedule(); }
+function updUndo() { var u = !HS.u.length, r = !HS.r.length; $('#bUndo').disabled = u; $('#bRedo').disabled = r; $('#bUndo').style.opacity = u ? 0.35 : 1; $('#bRedo').style.opacity = r ? 0.35 : 1; $('#bUndo').title = TR('Annuler') + (u ? '' : ' : ' + TR(HS.u[HS.u.length - 1].label)) + ' (Ctrl+Z)'; $('#bRedo').title = TR('Rétablir') + (r ? '' : ' : ' + TR(HS.r[HS.r.length - 1].label)) + ' (Ctrl+Y)'; }
+function goHist(d) { var from = d < 0 ? HS.u : HS.r, to = d < 0 ? HS.r : HS.u, e = from.pop(); if (!e) return; to.push(e); (d < 0 ? e.undo : e.redo)(); updUndo(); toast((d < 0 ? TR('Annulé') : TR('Rétabli')) + ' : ' + TR(e.label)); }
+/* annotations d'une image : copie avant / après, pour annuler et rétablir */
+function rle(a) { if (!a) return null; var o = [], i = 0, n = a.length; while (i < n) { var v = a[i], j = i + 1; while (j < n && a[j] === v) j++; o.push(v, j - i); i = j; } return { n: n, d: o }; }
+function unrle(r) { if (!r) return null; var a = new Uint8Array(r.n), p = 0; for (var i = 0; i < r.d.length; i += 2) { if (r.d[i]) a.fill(r.d[i], p, p + r.d[i + 1]); p += r.d[i + 1]; } return a; }
+function annSnap(img, key) { if (key === 'train') return rle(img.train && img.train.length === img.w * img.h ? img.train : null); if (key === 'regions') return JSON.stringify([img.regions || [], img.regInfo || []]); if (key === 'scale') return JSON.stringify(img.scale || null); return JSON.stringify(img[key] || []); }
+function annSet(img, key, v) {
+  var i = state.images.indexOf(img); if (i < 0) return;
+  if (key === 'train') img.train = unrle(v); else if (key === 'regions') { var o = JSON.parse(v); img.regions = o[0]; img.regInfo = o[1]; } else if (key === 'scale') img.scale = JSON.parse(v); else img[key] = JSON.parse(v);
+  if (i !== state.cur) { selectImage(i); return; }
+  if (key === 'meas') { renderMeas(); draw(); } else if (key === 'clicks') { renderQC(); renderMethods(); draw(); } else if (key === 'train') { MLS.ovFor = null; MLS.prob = null; MLS.probFor = null; if (img.train) mlTrain(true); else { MLS.model = null; mlPanel(); } draw(); } else { schedule(); renderBatch(); mlPanel(); }
+}
+function annBegin(img, key) { return { img: img, key: key, b: annSnap(img, key) }; }
+function annEnd(t, label) { if (!t) return; var a = annSnap(t.img, t.key), b = t.b; if (JSON.stringify(a) === JSON.stringify(b)) return; hPush({ label: label, undo: function () { annSet(t.img, t.key, b); }, redo: function () { annSet(t.img, t.key, a); } }); autosaveSoon(); }
+function annot(img, key, label, fn) { var t = annBegin(img, key); fn(); annEnd(t, label); }
 $('#bUndo').onclick = function () { goHist(-1); }; $('#bRedo').onclick = function () { goHist(1); };
 
 /* ================= rafraîchissement ================= */
@@ -732,14 +797,14 @@ async function refresh() {
   var tok = ++runTok, img = cur();
   if (!img) { res = null; dispCanvas = null; applying = false; renderAll(); $('#busy').style.display = 'none'; return; }
   $('#busy').style.display = 'block';
-  var r = await execute(img, P);
+  var r; try { r = await execute(img, { steps: P.steps, cancel: function () { return tok !== runTok; } }, 'live'); } catch (ex) { if (tok !== runTok || (ex && ex.cancelled)) return; $('#busy').style.display = 'none'; applying = false; X.errorBox(ex, 'pipeline'); return; }
   if (tok !== runTok) return;
   res = r; if (state.sel && (!res.particles || state.sel > res.particles.rows.length)) state.sel = 0;
-  LXT.afterRun(img, res); buildDisplay(); applying = false; commit(); renderAll(); $('#busy').style.display = 'none';
+  LXT.afterRun(img, res); buildDisplay(); applying = false; commit(); renderAll(); $('#busy').style.display = 'none'; announce(); autosaveSoon(); tutoCheck();
   if (res.particles && res.particles.rows.length) X.missions.award('count');
   if (res.particles && res.info.some(function (x, i) { return x && /germes/.test(x.text) && P.steps[i] && P.steps[i].op === 'watershed'; })) X.missions.award('split');
 }
-function renderAll() { renderStats(); renderHist(); renderAreaHist(); renderTable(); renderMethods(); renderNotes(); renderMeas(); renderQC(); draw(); }
+function renderAll() { renderStats(); renderHist(); renderAreaHist(); renderTable(); renderRegions(); renderMethods(); renderNotes(); renderMeas(); renderQC(); draw(); }
 
 /* ================= chargement des images ================= */
 async function decodeBitmap(f) {
@@ -748,16 +813,20 @@ async function decodeBitmap(f) {
   return { w: c.width, h: c.height, rgba: g.getImageData(0, 0, c.width, c.height).data };
 }
 /*EXT*/
+var IMG_UID = 0;
 function addImage(name, w, ht, rgba, opt) {
   opt = opt || {};
+  var sc = opt.scale || pendScale || null; pendScale = null;
+  if (w * ht > 60e6) throw new Error('image trop grande pour être ouverte en entier (' + Math.round(w * ht / 1e6) + ' millions de pixels) : utilisez Fichier > Ouvrir une lame entière, ou réduisez-la');
   var data = new Uint8ClampedArray(rgba); for (var i = 3; i < data.length; i += 4) data[i] = 255;
   var c = document.createElement('canvas'); c.width = w; c.height = ht; c.getContext('2d').putImageData(new ImageData(data, w, ht), 0, 0);
   var sat = 0, n = w * ht;
   if (opt.raw && opt.bits === 32) { sat = 0; }
   else if (opt.raw) { var sv = opt.satv || opt.maxv; for (i = 0; i < n; i++) if (opt.raw[i] >= sv) sat++; }
   else { for (i = 0; i < n; i++) if (data[i * 4] === 255 || data[i * 4 + 1] === 255 || data[i * 4 + 2] === 255) sat++; }
-  state.images.push({ name: name, w: w, h: ht, rgba: data, canvas: c, meas: [], clicks: [], raw: opt.raw || null, maxv: opt.maxv || 255, satv: opt.satv || 0, bits: opt.bits || 8, kint: opt.raw ? (opt.maxv - (opt.minv || 0)) / 255 : 1, minv: opt.minv || 0, stack: opt.stack || null, plane: opt.stack ? { z: 0, t: 0, c: 0, proj: 'none' } : null, jpeg: !!opt.jpeg, satFrac: sat / n });
+  state.images.push({ name: name, w: w, h: ht, rgba: data, canvas: c, scale: sc, uid: ++IMG_UID, meas: [], clicks: [], raw: opt.raw || null, maxv: opt.maxv || 255, satv: opt.satv || 0, bits: opt.bits || 8, kint: opt.raw ? (opt.maxv - (opt.minv || 0)) / 255 : 1, minv: opt.minv || 0, stack: opt.stack || null, plane: opt.stack ? { z: 0, t: 0, c: 0, proj: 'none' } : null, jpeg: !!opt.jpeg, satFrac: sat / n });
   document.body.classList.remove('noimg'); $('#empty').style.display = 'none';
+  imgSha(state.images[state.images.length - 1]);
   X.missions.award('open'); selectImage(state.images.length - 1);
 }
 function selectImage(i) {
@@ -771,7 +840,7 @@ function renderImages() {
     g.drawImage(im.canvas, (72 - im.w * s) / 2, (72 - im.h * s) / 2, im.w * s, im.h * s);
     box.append(h('div', { class: 'im' + (i === state.cur ? ' cur' : ''), onclick: function () { selectImage(i); } }, th,
       h('div', { class: 'nm' }, dname(i), h('div', { class: 'mute mono', style: 'font-size:10.5px' }, im.w + '×' + im.h + ' · ' + im.bits + ' bits' + (im.jpeg ? ' · JPEG ⚠️' : ''))),
-      h('button', { class: 'sm ghost', title: 'Retirer', onclick: function (e) { e.stopPropagation(); state.images.splice(i, 1); state.cur = Math.min(state.cur, state.images.length - 1); state.batch = null; renderBatch(); renderImages(); refresh(); } }, '✕')));
+      h('button', { class: 'sm ghost', title: 'Retirer cette image', onclick: function (e) { e.stopPropagation(); state.images.splice(i, 1); if (i < state.cur) state.cur--; state.cur = Math.min(state.cur, state.images.length - 1); state.batch = null; renderBatch(); renderImages(); renderStack(); refresh(); autosaveSoon(); } }, '✕')));
   });
 }
 
@@ -793,17 +862,17 @@ function makeDemo(seed0, nCells, nPairs) {
   return { w: w, h: ht, rgba: rgba };
 }
 function loadDemo() {
-  var d = makeDemo(20260815, 58, 14); P.scale = { ppu: 2, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
+  var d = makeDemo(20260815, 58, 14); pendScale = { ppu: 2, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
   addImage('demo_noyaux.png', d.w, d.h, d.rgba); toast('Image de démo : 1 px = 0,5 µm');
 }
 function loadRealDemo() {
   var bin = Uint8Array.from(atob(REAL16), function (c) { return c.charCodeAt(0); });
-  P.scale = { ppu: 1.55, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
+  pendScale = { ppu: 1.55, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
   return addFiles([new File([bin], 'reel_noyaux_DAPI_16bits.tif', { type: 'image/tiff' })]).then(function () { toast('Image réelle 16 bits (cœur de souris, DAPI, 20x). Intensités en unités d\'origine'); });
 }
 function loadSet() {
-  P.scale = { ppu: 2, unit: 'µm' }; P.steps = PRESETS.nuclei(); renderSteps();
-  [['controle_1.png', 11, 40, 8], ['controle_2.png', 12, 44, 9], ['traite_1.png', 13, 70, 14], ['traite_2.png', 14, 76, 12]].forEach(function (s) { var d = makeDemo(s[1] * 7919, s[2], s[3]); addImage(s[0], d.w, d.h, d.rgba); });
+  P.steps = PRESETS.nuclei(); renderSteps();
+  [['controle_1.png', 11, 40, 8], ['controle_2.png', 12, 44, 9], ['traite_1.png', 13, 70, 14], ['traite_2.png', 14, 76, 12]].forEach(function (s) { var d = makeDemo(s[1] * 7919, s[2], s[3]); addImage(s[0], d.w, d.h, d.rgba, { scale: { ppu: 2, unit: 'µm' } }); });
   selectImage(0); toast('4 images d\'exemple chargées (2 contrôles, 2 traités) : lancez le lot');
 }
 
@@ -816,18 +885,18 @@ async function runBatch() {
     tip.textContent = 'Analyse ' + (i + 1) + ' / ' + state.images.length + ' : ' + dname(i);
     await new Promise(function (r) { setTimeout(r, 15); });
     var im = state.images[i], r = await execute(im, P);
-    out.push({ name: dname(i), w: im.w, h: im.h, kint: im.kint, minv: im.minv, rows: r.particles ? r.particles.rows : [], summary: r.particles ? r.particles.summary : null });
+    out.push({ name: dname(i), w: im.w, h: im.h, kint: im.kint, minv: im.minv, scale: im.scale || null, rows: r.particles ? r.particles.rows : [], summary: r.particles ? r.particles.summary : null });
   }
-  state.batch = out; tip.textContent = out.length + ' images analysées avec le pipeline #' + pipeId() + '.'; renderBatch(); renderQC();
+  setTimeout(tutoCheck, 0); state.batch = out; tip.textContent = out.length + ' images analysées avec le pipeline #' + pipeId() + '.' + (out.some(function (it) { return scaleKey(it.scale) !== scaleKey(out[0].scale); }) ? ' ⚠️ Les images n\'ont pas toutes la même échelle : chaque ligne garde la sienne.' : ''); renderBatch(); renderQC();
   toast('Lot terminé ✓'); if (out.length >= 2) X.missions.award('batch'); showTab('res');
 }
 $('#bBatch').onclick = runBatch;
 function renderBatch() {
   var card = $('#batchCard'), b = state.batch; if (!b) { card.style.display = 'none'; return; }
-  card.style.display = 'block'; var head = $('#btbl thead'), body = $('#btbl tbody'), k = P.scale ? 1 / P.scale.ppu : 1;
+  card.style.display = 'block'; var head = $('#btbl thead'), body = $('#btbl tbody'), mixed = b.some(function (it) { return scaleKey(itScale(it)) !== scaleKey(itScale(b[0])); });
   head.innerHTML = ''; body.innerHTML = '';
-  head.append(h('tr', {}, ['Image', 'N', 'Aire moy. (' + unit() + '²)', 'Surface %'].map(function (t) { return h('th', {}, t); })));
-  b.forEach(function (it) { var s = it.summary; body.append(h('tr', {}, h('td', {}, it.name), h('td', {}, s ? s.count : '-'), h('td', {}, s ? fmt(s.mean * k * k, 2) : '-'), h('td', {}, s ? fmt(s.fraction, 1) : '-'))); });
+  head.append(h('tr', {}, ['Image', 'N', mixed ? 'Aire moy.' : 'Aire moy. (' + unit(itScale(b[0])) + '²)', 'Surface %'].map(function (t) { return h('th', {}, t); })));
+  b.forEach(function (it) { var s = it.summary, sc = itScale(it), k = sc ? 1 / sc.ppu : 1; body.append(h('tr', {}, h('td', {}, it.name), h('td', {}, s ? s.count : '-'), h('td', {}, s ? fmt(s.mean * k * k, 2) + (mixed ? ' ' + unit(sc) + '²' : '') : '-'), h('td', {}, s ? fmt(s.fraction, 1) : '-'))); });
 }
 $('#bBatchTsv').onclick = function () { if (state.batch) X.copy(toTable(state.batch, '\t'), 'Résultats du lot'); };
 
@@ -845,8 +914,10 @@ function reportMD() {
   alerts().forEach(function (a) { L.push('- ' + (a[0] === 'ok' ? '[ok] ' : '[attention] ') + a[1]); });
   if (q && q.n >= 1) L.push('- Comptage manuel : ' + q.n + ' clics, précision ' + q.prec.toFixed(2) + ', rappel ' + q.rec.toFixed(2) + ', F1 ' + q.f1.toFixed(2));
   if (state.sweep) L.push('- Robustesse du seuil : ' + state.sweep.verdict + ' (variation ' + state.sweep.var.toFixed(1) + ' % pour T ± ' + state.sweep.span + ')');
+  var pv = prov(img); L.push('', '## Traçabilité', '', '- LUMEN ' + pv.version + ', pipeline n° ' + pv.pipeline_id + ', ' + engineName('fr'), '- Date : ' + pv.date); if (img) L.push('- Image : ' + dname(state.cur) + ', ' + img.w + '×' + img.h + ' px, ' + img.bits + ' bits' + (img.sha ? ', empreinte SHA-256 des pixels ' + img.sha : ''), '- Échelle : ' + (img.scale ? (+img.scale.ppu.toPrecision(9)) + ' px/' + img.scale.unit : 'aucune (pixels)'));
   L.push('', '## Score de rigueur : ' + sc + '/10', ''); items.forEach(function (i) { L.push('- [' + (i.st === 'ok' ? 'x' : ' ') + '] ' + i.t); });
-  L.push('', 'Les 10 points s\'appuient sur les recommandations de la littérature (intégrité des images, calibration, reproductibilité des pipelines, validation et analyse en aveugle). Le fichier JSON du pipeline permet de rejouer cette analyse à l\'identique.');
+  if (X.lang === 'en') L = L.map(function (x) { var m = /^(\s*(?:#+ |- (?:\[[ x]\] |\[ok\] |\[attention\] )?)?)([\s\S]*)$/.exec(x); return m[1].replace('[attention]', '[warning]') + TR(m[2]); });
+  L.push('', TR('Les 10 points s\'appuient sur les recommandations de la littérature (intégrité des images, calibration, reproductibilité des pipelines, validation et analyse en aveugle). Le fichier JSON du pipeline permet de rejouer cette analyse à l\'identique.'));
   return L.join('\n');
 }
 
@@ -858,13 +929,19 @@ var CMP = {
     ['g', 'Accès et confort'],
     ['Sans installation (dans le navigateur)', [N, Y, N, N, N, N, Y]],
     ['Données 100 % locales', [Y, Y, Y, Y, Y, Y, Y]],
-    ['Tutoriel et missions intégrés', [N, N, M, M, M, M, Y]],
+    ['Tutoriels écrits intégrés, avec image d\'exemple, et missions', [N, N, M, M, M, M, Y]],
+    ['Interface en français et en anglais', [N, N, N, N, M, N, Y]],
+    ['Mode TP pour l\'enseignement (consigne, parcours guidé, compte rendu)', [N, N, N, N, N, N, Y]],
+    ['Enregistrement automatique de la session et reprise', [N, N, M, M, N, M, Y]],
+    ['Annuler / rétablir sur tous les outils (pinceau, régions, classes, mesures)', [M, M, N, M, M, M, Y]],
     ['Menus modernes, thème clair / sombre', [N, N, M, M, Y, M, Y]],
     ['g', 'Reproductibilité'],
     ['Pipeline sans code', [M, M, Y, M, N, Y, Y]],
     ['Pipeline partageable en un fichier', [M, M, Y, M, N, Y, Y]],
     ['Texte « Méthodes » généré automatiquement', [N, N, N, N, N, N, Y]],
     ['Rapport reproductible en un clic', [N, N, M, N, N, N, Y]],
+    ['Projet multi-images dans un seul fichier', [N, N, Y, Y, N, Y, Y]],
+    ['Traçabilité dans chaque export (version, paramètres, empreinte de l\'image)', [N, N, M, M, N, M, Y]],
     ['g', 'Rigueur scientifique'],
     ['Alertes saturation / JPEG / échelle', [N, N, N, N, N, N, Y]],
     ['Validation contre un comptage manuel (F1)', [N, N, N, N, N, N, Y]],
@@ -879,6 +956,7 @@ var CMP = {
     ['Algorithmes ImageJ de référence, résultats identiques (17 seuils, rolling ball, watershed, Analyze Particles)', [Y, Y, N, M, N, N, Y]],
     ['Classification de pixels par apprentissage interactif (pinceau)', [M, N, M, Y, M, Y, Y]],
     ['Classification d\'objets interactive, régions, séparation des colorants (IHC)', [M, N, M, Y, N, M, Y]],
+    ['Régions nommées, classées et hiérarchiques, mesures par région', [M, M, N, Y, M, N, Y]],
     ['Macros ImageJ (IJM) et scripts Groovy / Jython pilotés par IJ.run', [Y, Y, N, M, N, N, Y]],
     ['Déconvolution (Richardson-Lucy 2D et 3D)', [M, M, N, N, M, N, Y]],
     ['Analyse FRAP intégrée (courbe, fraction mobile, t½)', [M, M, N, N, N, N, Y]],
@@ -887,13 +965,15 @@ var CMP = {
     ['Zeiss CZI, Leica LIF, Nikon ND2 natifs', [Y, M, Y, Y, M, M, Y]],
     ['OME-Zarr v2 et v3 (Blosc, zstd, sharding)', [M, M, M, Y, Y, M, Y]],
     ['Lames entières (SVS, TIFF pyramidal, OME-Zarr)', [M, N, N, Y, M, N, Y]],
-    ['MRC, DM3/DM4, DICOM, NIfTI, FITS, NRRD, STK, SPE, NPY, import brut', [Y, M, M, M, M, M, Y]],
+    ['MRC, DM3/DM4, DeltaVision, DICOM, NIfTI, FITS, NRRD, STK, SPE, NPY, import brut', [Y, M, M, M, M, M, Y]],
+    ['DICOM compressé, MetaImage, MGH, VTK (LUMEN : module ITK-Wasm chargé à la demande)', [Y, M, N, M, M, M, Y]],
     ['Plus de 150 formats (Bio-Formats complet)', [Y, M, Y, Y, M, M, N]],
     ['g', 'Écosystème'],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
     ['StarDist intégré (noyaux, modèles pré-entraînés)', [M, N, M, M, M, N, Y]],
     ['Cellpose (LUMEN : moteur intégré, modèle à fournir)', [M, N, M, M, M, N, M]],
-    ['Aller-retour QuPath (import et export GeoJSON)', [M, N, N, Y, M, N, Y]],
+    ['Aller-retour QuPath (import et export GeoJSON avec classes)', [M, N, N, Y, M, N, Y]],
+    ['Export OME-TIFF (image et étiquettes, taille physique des pixels)', [Y, M, M, Y, M, M, Y]],
     ['Vos propres modèles (ONNX)', [M, N, M, M, Y, N, Y]],
     ['Piles Z/T/C, objets 3D séparés, suivi temporel', [Y, M, Y, N, Y, Y, Y]],
     ['Rendu 3D volumétrique', [Y, M, N, N, Y, M, Y]],
@@ -937,9 +1017,9 @@ function engineModal() {
 $('#engBadge').onclick = engineModal;
 
 /* ================= onglets, interactions ================= */
-function showTab(t) { $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
+function showTab(t) { setTimeout(tutoCheck, 0); $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
 $$('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
-function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson,.stk,.mrc,.mrcs,.rec,.map,.dv,.nrrd,.fits,.fit,.nii,.gz,.dm3,.dm4,.dcm,.spe,.npy,.pgm,.ppm,.ijm,.groovy,.py', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
+function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js,.geojson,.stk,.mrc,.mrcs,.rec,.map,.dv,.nrrd,.fits,.fit,.nii,.gz,.dm3,.dm4,.dcm,.spe,.npy,.pgm,.ppm,.ijm,.groovy,.py,.mha,.mgh,.mgz,.vtk,.lumen,.json', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
 $('#drop').onclick = openFiles; $('#heroDrop').onclick = openFiles; $('#heroDrop').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') openFiles(); }; $('#bHeroOpen').onclick = openFiles; $('#bHero3D').onclick = function () { loadDemo3D(); }; $('#b3D').onclick = function () { view3D(); }; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
 ['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); document.body.classList.add('dragging'); }); });
 ['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); document.body.classList.remove('dragging'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
@@ -949,7 +1029,7 @@ function copyMethods() { state.methodsDone = true; X.copy(methodsText(state.lang
 $('#bMethCopy').onclick = copyMethods;
 $$('#langseg button').forEach(function (b) { b.onclick = function () { state.lang = b.getAttribute('data-lang'); $$('#langseg button').forEach(function (x) { x.classList.toggle('on', x === b); }); renderMethods(); }; });
 $('#bReport').onclick = function () { state.methodsDone = true; var md = reportMD(); renderQC(); X.modal({ title: 'Rapport reproductible', body: (function () { var ta = h('textarea', { spellcheck: false }); ta.value = md; return ta; })(), wide: true, actions: [{ label: 'Copier', primary: true, fn: function () { X.copy(md, 'Rapport'); return false; } }, { label: 'Fermer' }] }); X.missions.award('methods'); };
-$('#bMeasClear').onclick = function () { var img = cur(); if (img) { img.meas = []; renderMeas(); draw(); } };
+$('#bMeasClear').onclick = function () { var img = cur(); if (img) { annot(img, 'meas', 'mesures effacées', function () { img.meas = []; }); renderMeas(); draw(); } };
 $('#bMeasCopy').onclick = function () {
   var img = cur(); if (!img || !img.meas.length) { toast('Aucune mesure'); return; }
   var rows = ['Image\tMesure\tLongueur (' + unit() + ')\tAngle (°)'];
@@ -965,7 +1045,7 @@ var TOOL_HINT = {
   region: ['🔲 Région', 'entourez une zone à main levée : seuls les objets à l\'intérieur sont comptés, avec la densité par mm² si l\'échelle est connue.'],
   count: ['🖱️ Compter', 'cliquez sur chaque objet que VOUS voyez (Maj + clic pour retirer). LUMEN compare votre comptage au sien et affiche sa fiabilité (onglet Qualité).']
 };
-function toolHint() { var e = $('#toolHint'), t = TOOL_HINT[state.tool] || TOOL_HINT.pan; if (e) { e.innerHTML = ''; e.append(h('b', {}, t[0] + ' : '), t[1]); } }
+function toolHint() { var e = $('#toolHint'), t = TOOL_HINT[state.tool] || TOOL_HINT.pan; if (e) { e.innerHTML = ''; e.append(h('b', {}, TR(t[0]) + L2(' : ', ': ')), t[1]); } }
 function welcome(force) {
   if (!force && (X.store.get('welcomed', false) || navigator.webdriver)) return;
   X.store.set('welcomed', true);
@@ -975,31 +1055,33 @@ function welcome(force) {
     h('div', { class: 'wel' }, card('1. Ouvrez une image', 'Glissez-la sur la page. TIFF, CZI, LIF, ND2, lames, PNG, JPG.'), card('2. Choisissez un pipeline', 'À gauche : une recette toute prête (noyaux, StarDist…). Chaque réglage se voit en direct sur l\'image.'), card('3. Lisez les résultats', 'À droite : comptage, tailles, intensités, texte « Méthodes » et rapport prêts à copier.')),
     h('p', { style: 'margin-top:12px' }, h('b', {}, 'Les quatre outils au-dessus de l\'image')),
     h('div', { class: 'wel' }, card(TOOL_HINT.pan[0], 'Se déplacer et zoomer dans l\'image.'), card(TOOL_HINT.measure[0], 'Tracer un trait pour mesurer une distance.'), card(TOOL_HINT.calib[0], 'Dire à LUMEN combien de µm vaut un pixel, à partir d\'une longueur connue.'), card(TOOL_HINT.count[0], 'Compter vous-même à la main pour vérifier que la machine compte juste.')),
-    h('p', { class: 'tip' }, 'Ce rappel reste disponible dans Aide > Bienvenue. La ligne sous la barre d\'outils explique toujours l\'outil actif.')),
-    actions: [{ label: '✨ Visite guidée (2 min)', primary: true, fn: function () { setTimeout(startTour, 50); } }, { label: '🔬 Essayer sur une image réelle', fn: function () { loadRealDemo(); } }, { label: 'Commencer' }] });
+    h('p', { class: 'tip' }, 'Pour apprendre pas à pas : Aide > Tutoriels (dix cas d\'usage, chacun avec son image d\'exemple). Ce rappel reste disponible dans Aide > Bienvenue. Votre session est enregistrée automatiquement dans ce navigateur.')),
+    actions: [{ label: '✨ Visite guidée (2 min)', primary: true, fn: function () { setTimeout(startTour, 50); } }, { label: '📚 Tutoriels', fn: function () { setTimeout(tutoList, 50); } }, { label: '🔬 Essayer sur une image réelle', fn: function () { loadRealDemo(); } }, { label: 'Commencer' }] });
 }
-function setTool(t) { state.tool = t; setTimeout(toolHint, 0); $$('#tools button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); }); cv.style.cursor = t === 'pan' ? 'grab' : 'crosshair'; if (t !== 'calib') hideCalib(); LXT.tool(); draw(); }
-function setView(v) { state.view = v; $$('#views button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-view') === v); }); if (cur() && res) { buildDisplay(); draw(); } }
+function setTool(t) { state.tool = t; setTimeout(toolHint, 0); setTimeout(tutoCheck, 0); $$('#tools button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); }); cv.style.cursor = t === 'pan' ? 'grab' : 'crosshair'; if (t !== 'calib') hideCalib(); LXT.tool(); draw(); }
+function setView(v) { if (['orig', 'proc', 'mask', 'overlay'].indexOf(v) < 0) v = 'overlay'; setTimeout(tutoCheck, 0); state.view = v; $$('#views button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-view') === v); }); if (cur() && res) { buildDisplay(); draw(); } }
 $$('#tools button').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
 $$('#views button').forEach(function (b) { b.onclick = function () { setView(b.getAttribute('data-view')); }; });
 $('#bFit').onclick = fit;
-function zoom100() { var img = cur(); if (!img) return; var W = cv.clientWidth, H = cv.clientHeight; V.s = 1; V.ox = (W - img.w) / 2; V.oy = (H - img.h) / 2; draw(); }
+function zoom100() { var img = cur(); if (!img) return; var W = cv.clientWidth, H = cv.clientHeight; V.s = 1; V.fit = false; V.ox = (W - img.w) / 2; V.oy = (H - img.h) / 2; draw(); }
 $('#bZ1').onclick = zoom100;
 function showCalib() { $('#calPx').textContent = Math.hypot(state.calLine.x2 - state.calLine.x1, state.calLine.y2 - state.calLine.y1).toFixed(1); $('#calib').style.display = 'flex'; $('#calVal').focus(); }
 function hideCalib() { $('#calib').style.display = 'none'; state.calLine = null; draw(); }
 $('#calX').onclick = hideCalib;
 $('#calOk').onclick = function () {
   var d = parseFloat($('#calVal').value), L = state.calLine; if (!L || !(d > 0)) { toast('Entrez une distance réelle > 0'); return; }
-  P.scale = { ppu: Math.hypot(L.x2 - L.x1, L.y2 - L.y1) / d, unit: $('#calUnit').value }; hideCalib(); toast('Échelle appliquée ✓'); X.missions.award('calib'); schedule(); renderBatch();
+  var sc = { ppu: Math.hypot(L.x2 - L.x1, L.y2 - L.y1) / d, unit: $('#calUnit').value }, all = $('#calAll') && $('#calAll').checked, img = cur();
+  annot(img, 'scale', 'échelle', function () { img.scale = sc; }); if (all) state.images.forEach(function (im) { if (im !== img) im.scale = { ppu: sc.ppu, unit: sc.unit }; });
+  hideCalib(); toast(all && state.images.length > 1 ? 'Échelle appliquée aux ' + state.images.length + ' images ✓' : 'Échelle appliquée à cette image ✓'); X.missions.award('calib'); schedule(); renderBatch();
 };
-$('#calClear').onclick = function () { P.scale = null; hideCalib(); schedule(); renderBatch(); };
+$('#calClear').onclick = function () { var img = cur(); if (img) annot(img, 'scale', 'échelle retirée', function () { img.scale = null; }); hideCalib(); schedule(); renderBatch(); };
 $('#bSweep').onclick = runSweep;
 $('#chkBlind').onchange = function () { state.blind = this.checked; if (state.blind) X.missions.award('blind'); renderImages(); renderAll(); toast(state.blind ? 'Mode aveugle : noms masqués (S01, S02…)' : 'Noms rétablis'); };
 $('#bQcToggle').onclick = function () { state.errors = !state.errors; this.classList.toggle('on', state.errors); this.textContent = state.errors ? 'Masquer les erreurs' : 'Afficher les erreurs'; draw(); };
-$('#bQcClear').onclick = function () { var img = cur(); if (img) { img.clicks = []; renderQC(); draw(); } };
+$('#bQcClear').onclick = function () { var img = cur(); if (img) { annot(img, 'clicks', 'clics effacés', function () { img.clicks = []; }); renderQC(); draw(); } };
 $('#bBP').onclick = function () {
   var items = checklist(), box = h('div', {}, h('p', {}, 'Les dix points ci-dessous sont recoupés dans la littérature sur la rigueur de l\'analyse d\'images en microscopie.'));
-  items.forEach(function (it, i) { box.append(h('div', { class: 'alert ' + (it.st === 'ok' ? 'ok' : it.st === 'bad' ? 'bad' : 'warn') }, h('span', {}, it.st === 'ok' ? '✅' : it.st === 'bad' ? '⛔' : '⬜'), h('span', {}, h('b', {}, (i + 1) + '. ' + it.t + ' : '), it.why))); });
+  items.forEach(function (it, i) { box.append(h('div', { class: 'alert ' + (it.st === 'ok' ? 'ok' : it.st === 'bad' ? 'bad' : 'warn') }, h('span', {}, it.st === 'ok' ? '✅' : it.st === 'bad' ? '⛔' : '⬜'), h('span', {}, h('b', {}, (i + 1) + '. ' + TR(it.t) + L2(' : ', ': ')), it.why))); });
   box.append(h('div', { class: 'tip' }, 'Sources consultées : politique d\'intégrité des images de Nature ; listes de contrôle de Nature Methods (2023) ; Aaron & Chew, Journal of Cell Science (analyse d\'images quantitative) ; Miura & Nørrelykke, EMBO Journal 2021 (reproductibilité) ; Cimini et al., arXiv 2403.04520 ; Journal of Cell Biology 2019 (expérience de microscopie rigoureuse) ; Focal Plane 2024 (FAIR).'));
   X.modal({ title: 'Les 10 bonnes pratiques intégrées', body: box, wide: true, actions: [{ label: 'Fermer', primary: true }] });
 };
@@ -1012,8 +1094,10 @@ cv.addEventListener('pointerdown', function (e) {
   var pan = state.tool === 'pan' || e.button === 1, p = imgPt(e);
   if (LXT.down(e, p, img)) { drag = null; return; }
   if (state.tool === 'count' && !pan) {
+    var tk = annBegin(img, 'clicks');
     if (e.shiftKey) { var bi = -1, bd = 12 / V.s; img.clicks.forEach(function (c, i) { var d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0) img.clicks.splice(bi, 1); }
     else img.clicks.push({ x: p.x, y: p.y });
+    annEnd(tk, 'clic de comptage');
     if (img.clicks.length >= 5 && res && res.particles) X.missions.award('manual');
     renderQC(); renderMethods(); draw(); drag = null; return;
   }
@@ -1030,14 +1114,14 @@ cv.addEventListener('pointermove', function (e) {
   }
   if (LXT.move(e, p, img)) return;
   if (!drag) return;
-  if (drag.pan) { V.ox = drag.ox + e.clientX - drag.sx; V.oy = drag.oy + e.clientY - drag.sy; draw(); }
+  if (drag.pan) { V.ox = drag.ox + e.clientX - drag.sx; V.oy = drag.oy + e.clientY - drag.sy; V.fit = false; draw(); }
   else if (state.live) { state.live.x2 = p.x; state.live.y2 = p.y; draw(); }
 });
 function endDrag() {
   if (LXT.up()) { drag = null; return; }
   if (drag && !drag.pan && state.live) {
     var L = state.live, len = Math.hypot(L.x2 - L.x1, L.y2 - L.y1) * V.s; state.live = null;
-    if (len >= 4) { if (state.tool === 'measure') { cur().meas.push(L); renderMeas(); X.missions.award('measure'); } else if (state.tool === 'calib') { state.calLine = L; showCalib(); } }
+    if (len >= 4) { if (state.tool === 'measure') { annot(cur(), 'meas', 'mesure', function () { cur().meas.push(L); }); renderMeas(); X.missions.award('measure'); } else if (state.tool === 'calib') { state.calLine = L; showCalib(); } }
     draw();
   }
   drag = null; cv.style.cursor = state.tool === 'pan' ? 'grab' : 'crosshair';
@@ -1053,7 +1137,8 @@ window.addEventListener('keydown', function (e) {
   if (k === 'h') setTool('pan'); else if (k === 'm') setTool('measure'); else if (k === 'c') setTool('calib'); else if (k === 'n') setTool('count'); else if (k === 'f') fit(); else if (k === '0') zoom100();
   else if (k >= '1' && k <= '4') setView(['orig', 'proc', 'mask', 'overlay'][+k - 1]);
 });
-new ResizeObserver(function () { draw(); }).observe($('#vp'));
+/* une image ajustée à la fenêtre le reste quand la zone change de taille (bandeau d'outil, fenêtre redimensionnée) */
+new ResizeObserver(function () { if (V.fit && cur()) fit(); else draw(); }).observe($('#vp'));
 
 /* ================= visite guidée ================= */
 function startTour() {
@@ -1081,16 +1166,16 @@ function shortcuts() {
   var t = h('table', {}); rows.forEach(function (r) { t.append(h('tr', {}, h('td', {}, h('span', { class: 'kbd' }, r[0])), h('td', { style: 'text-align:left' }, r[1]))); });
   X.modal({ title: 'Raccourcis clavier', body: t, actions: [{ label: 'Fermer', primary: true }] });
 }
-function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Les étapes en mode ImageJ (seuils, rolling ball, flou gaussien, filtres, morphologie, watershed, Analyze Particles) et le moteur de macros reprennent les algorithmes d\'ImageJ 1.x (domaine public, W. Rasband et contributeurs) et donnent les mêmes résultats, vérifiés contre ImageJ.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Pile 3D de démo : image d\'essai de StarDist (BSD-3). Décodeurs zstd : fzstd (MIT). StarDist : Schmidt, Weigert et al., MICCAI 2018 (BSD-3), modèles pré-entraînés officiels convertis en ONNX ; ONNX Runtime Web (MIT). Cellpose : Stringer et al., Nat. Methods 2021 (code BSD-3 ; poids non fournis).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
+function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Les étapes en mode ImageJ (seuils, rolling ball, flou gaussien, filtres, morphologie, watershed, Analyze Particles) et le moteur de macros reprennent les algorithmes d\'ImageJ 1.x (domaine public, W. Rasband et contributeurs) et donnent les mêmes résultats, vérifiés contre ImageJ.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Pile 3D de démo : image d\'essai de StarDist (BSD-3). Décodeurs zstd : fzstd (MIT). StarDist : Schmidt, Weigert et al., MICCAI 2018 (BSD-3), modèles pré-entraînés officiels convertis en ONNX ; ONNX Runtime Web (MIT). Cellpose : Stringer et al., Nat. Methods 2021 (code BSD-3 ; poids non fournis).'), h('p', { class: 'tip' }, 'Formats supplémentaires (DICOM compressé, MetaImage, MGH, VTK) : ITK-Wasm, Insight Software Consortium (Apache 2.0), chargé à la demande. Pile DeltaVision de test : projet mrc de S. Haase et T. Lambert (BSD-3). Audit d\'accessibilité : axe-core, utilisé pour les tests seulement.'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
 X.menus([
   { label: 'Fichier', items: function () { return [
-    { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧊 Pile 3D de démo (rendu volumétrique)', fn: function () { loadDemo3D(); } }, { label: '📉 Série FRAP de démo (simulée)', fn: loadDemoFrap }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
+    { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '💾 Enregistrer le projet (.lumen)…', fn: projectSave }, { label: '📁 Ouvrir un projet…', fn: projectPick }, { label: '⏪ Reprendre la dernière session', fn: function () { sesRestore().then(function (r) { if (!r) toast('Aucune session enregistrée dans ce navigateur'); }); }, disabled: function () { return !SES.ok; } }, { sep: 1 }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧊 Pile 3D de démo (rendu volumétrique)', fn: function () { loadDemo3D(); } }, { label: '📉 Série FRAP de démo (simulée)', fn: loadDemoFrap }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
     { label: 'Copier les particules (TSV)', fn: function () { copyParticles('\t', 'TSV'); } }, { label: 'Copier les particules (CSV)', fn: function () { copyParticles(',', 'CSV'); } },
     { label: 'Copier les résultats du lot', fn: function () { if (state.batch) X.copy(toTable(state.batch, '\t')); else toast('Lancez d\'abord le lot'); } }, { sep: 1 },
-    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '📥 Importer des objets QuPath (GeoJSON)…', fn: pickGeoJSON }, { label: '🧱 Importer un fichier brut (RAW)…', fn: rawImport }, { label: '📜 Ouvrir un script (IJM, Groovy, Jython)…', fn: openScriptFile }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
+    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: '🧾 Exporter en OME-TIFF (étiquettes, sinon image)', fn: exportOme }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '📥 Importer des objets QuPath (GeoJSON)…', fn: pickGeoJSON }, { label: '🧱 Importer un fichier brut (RAW)…', fn: rawImport }, { label: '📜 Ouvrir un script (IJM, Groovy, Jython)…', fn: openScriptFile }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
     { label: '📄 Rapport reproductible…', fn: function () { $('#bReport').click(); } }] ; } },
   { label: 'Édition', items: function () { return [
-    { label: '↶ Annuler', key: 'Ctrl+Z', fn: function () { goHist(-1); }, disabled: function () { return hIdx <= 0; } }, { label: '↷ Rétablir', key: 'Ctrl+Y', fn: function () { goHist(1); }, disabled: function () { return hIdx >= hist.length - 1; } }, { sep: 1 },
+    { label: '↶ Annuler', key: 'Ctrl+Z', fn: function () { goHist(-1); }, disabled: function () { return !HS.u.length; } }, { label: '↷ Rétablir', key: 'Ctrl+Y', fn: function () { goHist(1); }, disabled: function () { return !HS.r.length; } }, { sep: 1 },
     { label: 'Effacer les mesures', fn: function () { $('#bMeasClear').click(); } }, { label: 'Effacer mes clics de comptage', fn: function () { $('#bQcClear').click(); } }]; } },
   { label: 'Image', items: function () { return [
     { head: 'Vue' }, { label: 'Originale', key: '1', fn: function () { setView('orig'); }, check: function () { return state.view === 'orig'; } }, { label: 'Traitée', key: '2', fn: function () { setView('proc'); }, check: function () { return state.view === 'proc'; } },
@@ -1106,11 +1191,13 @@ X.menus([
     { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: '🔬 Compatibilité Fiji (identique à ImageJ)', fn: function () { loadPreset('fiji'); } }, { label: '🧫 Noyaux sur lame IHC (H-DAB), puis 🏷️ Classer', fn: function () { loadPreset('ihc'); } }, { label: '🧠 StarDist : noyaux en fluorescence', fn: function () { loadPreset('stardist'); } }, { label: '🧠 StarDist : noyaux H&E', fn: function () { loadPreset('stardist_he'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
     { label: 'Copier le pipeline (JSON)', fn: function () { X.copy(pipeJSON(), 'Pipeline'); } }, { label: 'Importer un pipeline…', fn: importPipe }, { label: '📥 Importer une macro ImageJ en étapes…', fn: importIjm }]; } },
   { label: 'Affichage', items: function () { return [
+    { label: '🌐 English interface', fn: function () { X.setLang('en'); }, check: function () { return X.lang === 'en'; } }, { label: '🌐 Interface en français', fn: function () { X.setLang('fr'); }, check: function () { return X.lang === 'fr'; } }, { sep: 1 },
+    { label: '🔎 Texte plus grand', fn: function () { X.setTextScale((X.textScale || 1) + 0.1); } }, { label: '🔎 Texte plus petit', fn: function () { X.setTextScale((X.textScale || 1) - 0.1); } }, { label: 'Taille du texte normale', fn: function () { X.setTextScale(1); } }, { sep: 1 },
     { label: '◐ Thème clair / sombre', fn: function () { X.toggleTheme(); } }, { label: 'Numéros des particules', fn: function () { state.numbers = !state.numbers; draw(); }, check: function () { return state.numbers; } }]; } },
   { label: 'Moteur', items: function () { return [
     { label: '⚡ JavaScript (instantané)', fn: function () { useEngine('js'); }, check: function () { return E.mode === 'js'; } }, { label: '🐍 Python (scikit-image)', fn: function () { useEngine('py'); }, check: function () { return E.mode === 'py'; } }, { sep: 1 }, { label: 'À propos des moteurs…', fn: engineModal }]; } },
   { label: 'Aide', items: function () { return [
-    { label: '👋 Bienvenue (les bases en 30 secondes)', fn: function () { welcome(true); } }, { label: '✨ Visite guidée', fn: startTour }, { label: '📊 Comparatif avec Fiji, CellProfiler…', fn: showCompare }, { label: '⌨️ Raccourcis clavier', fn: shortcuts }, { label: '🏆 Missions', fn: function () { showTab('mis'); } }, { sep: 1 }, { label: 'À propos', fn: about }]; } }
+    { label: '👋 Bienvenue (les bases en 30 secondes)', fn: function () { welcome(true); } }, { label: '📚 Tutoriels pas à pas (avec image d\'exemple)', fn: tutoList }, { sep: 1 }, { head: 'Enseignement' }, { label: '🎓 Créer un TP (enseignant)…', fn: function () { tpEditor(GD.tp); } }, { label: '🎓 Ouvrir un TP (élèves)…', fn: tpOpen }, { label: '📄 Compte rendu de la séance', fn: tpReport }, { sep: 1 }, { label: '✨ Visite guidée', fn: startTour }, { label: '📊 Comparatif avec Fiji, CellProfiler…', fn: showCompare }, { label: '⌨️ Raccourcis clavier', fn: shortcuts }, { label: '🏆 Missions', fn: function () { showTab('mis'); } }, { sep: 1 }, { label: '🧰 Journal technique', fn: errorLog }, { label: 'À propos', fn: about }]; } }
 ]);
 $('#bTheme').onclick = function () { X.toggleTheme(); };
 X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); };
@@ -1118,6 +1205,10 @@ X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); }
 /* ================= démarrage ================= */
 X.setTheme(X.store.get('theme', 'dark')); X.missions.render(); $('#tabbtn-mis').textContent = '🏆 ' + X.missions.count() + '/' + X.missions.total;
 setTool('pan'); setEngine('js'); renderSteps(); renderImages(); commit(); refresh();
-toolHint(); setTimeout(function () { if (!new URLSearchParams(location.search).toString()) welcome(false); }, 600);
-window.MLX = MLX; window.LUMEN = { parseIjm: IJM.parse, presets: PRESETS, ijm: function (st) { return IO.ijmPipeline(st, 'test', null); }, welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
+toolHint(); a11yInit(); X.setLang(X.lang);
+var _copy = X.copy; X.copy = function (t, ti) { GD.f.copied = 1; setTimeout(tutoCheck, 0); return _copy(t, ti); };
+$('#bHeroTuto').onclick = tutoList; $('#bHeroTP').onclick = tpOpen;
+sesInit().then(function () { var q = new URLSearchParams(location.search), tpq = q.get('tp'); if (tpq) { try { tpStart(JSON.parse(LZ.decompressFromEncodedURIComponent(tpq))); } catch (e) { X.errorBox(new Error('lien de TP illisible : demandez à votre enseignant de le renvoyer'), 'tp'); } } else if (!SES.pending) setTimeout(function () { if (!q.toString()) welcome(false); }, 300); });
+window.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') sesSave(); });
+window.MLX = MLX; window.LUMEN = { itk: ITKX, session: { save: sesSave, restore: sesRestore, forget: sesForget, state: SES }, project: { save: projectSave, open: projectOpen }, guide: GD, tutos: TUTOS, tutoStart: tutoStart, tutoCheck: tutoCheck, tpStart: tpStart, tpEditor: tpEditor, tpDefault: tpDefault, reportHTML: reportHTML, regionStats: regionStats, regionCSV: regionCSV, regionsGeoJSON: regionsGeoJSON, prov: prov, imgSha: imgSha, omeImage: omeImage, omeLabels: omeLabels, worker: PW, history: HS, undo: function () { goHist(-1); }, redo: function () { goHist(1); }, setTool: setTool, setView: setView, annot: annot, selectImage: selectImage, addImage: addImage, demoIHC: demoIHC, parseIjm: IJM.parse, presets: PRESETS, ijm: function (st) { return IO.ijmPipeline(st, 'test', null); }, welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
 })();

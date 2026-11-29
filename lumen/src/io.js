@@ -181,12 +181,24 @@ IO.rgbaFromRaw = function (raw, w, h, dmin, dmax) {
   return o;
 };
 
+/* ---------------- image composite : un canal par couleur, mélange additif ---------------- */
+/* chaque canal est étalé entre son minimum et son maximum, multiplié par sa couleur, puis les canaux sont additionnés (comme le mode « Composite » d'ImageJ) */
+IO.COMPOSITE_COLORS = { 2: [[0, 255, 0], [255, 0, 255]], n: [[0, 0, 255], [0, 255, 0], [255, 0, 0], [255, 255, 255], [0, 255, 255], [255, 0, 255], [255, 255, 0]] };
+IO.composite = function (planes, w, h, colors) {
+  var n = w * h, nc = planes.length, acc = new Float64Array(n * 3), o = new Uint8ClampedArray(n * 4), c, i; colors = colors || (nc === 2 ? IO.COMPOSITE_COLORS[2] : IO.COMPOSITE_COLORS.n);
+  for (c = 0; c < nc; c++) { var p = planes[c], mn = Infinity, mx = -Infinity, col = colors[c % colors.length]; for (i = 0; i < n; i++) { var v = p[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    var k = 1 / Math.max(1e-30, mx - mn); for (i = 0; i < n; i++) { var g = (p[i] - mn) * k; acc[i * 3] += g * col[0]; acc[i * 3 + 1] += g * col[1]; acc[i * 3 + 2] += g * col[2]; } }
+  for (i = 0; i < n; i++) { o[i * 4] = acc[i * 3]; o[i * 4 + 1] = acc[i * 3 + 1]; o[i * 4 + 2] = acc[i * 3 + 2]; o[i * 4 + 3] = 255; }
+  return o;
+};
+
 /* ---------------- écriture TIFF (non compressé, petit-boutiste) ---------------- */
 /* planes : tableaux Uint8Array | Uint16Array | Float32Array ; opt : {resolution (px par unité), unit, zstep} */
 IO.writeTiff = function (planes, w, h, opt) {
   opt = opt || {}; var P = planes[0], bytes = P.BYTES_PER_ELEMENT, isF = P instanceof Float32Array, np = planes.length, n = w * h;
-  var desc = 'ImageJ=1.53t\n' + (np > 1 ? 'images=' + np + '\nslices=' + np + '\n' : '') + (opt.unit ? 'unit=' + (opt.unit === 'µm' ? 'micron' : opt.unit) + '\n' : '') + (opt.zstep ? 'spacing=' + opt.zstep + '\n' : '') + (np > 1 ? 'loop=false\n' : '');
-  var descB = []; for (var c = 0; c < desc.length; c++) descB.push(desc.charCodeAt(c) & 127); descB.push(0); if (descB.length % 2) descB.push(0);
+  var desc = opt.description ? opt.description : 'ImageJ=1.53t\n' + (np > 1 ? 'images=' + np + '\nslices=' + np + '\n' : '') + (opt.unit ? 'unit=' + (opt.unit === 'µm' ? 'micron' : opt.unit) + '\n' : '') + (opt.zstep ? 'spacing=' + opt.zstep + '\n' : '') + (np > 1 ? 'loop=false\n' : '');
+  /* description fournie (OME-XML) : octets UTF-8, comme tifffile ; Bio-Formats ne reconnaît pas l'OME-TIFF si « µm » est écrit en entité XML */
+  var descB = []; if (opt.description) descB = Array.prototype.slice.call(new TextEncoder().encode(desc)); else for (var c = 0; c < desc.length; c++) descB.push(desc.charCodeAt(c) & 127); descB.push(0); var descCount = descB.length; /* un seul octet nul compté dans la balise : deux feraient lire deux chaînes à Bio-Formats */ if (descB.length % 2) descB.push(0);
   var hasRes = opt.resolution > 0, tagsFirst = 10 + (hasRes ? 3 : 0) + (isF ? 1 : 0) + 1, tagsOther = tagsFirst - 1;
   var dataBytes = n * bytes, headerLen = 8, dataStart = headerLen, afterData = dataStart + dataBytes * np, descOff = afterData, resOff = descOff + descB.length, ifdStart = resOff + (hasRes ? 16 : 0);
   var ifdLen = function (nt) { return 2 + nt * 12 + 4; }, total = ifdStart + ifdLen(tagsFirst) + (np - 1) * ifdLen(tagsOther);
@@ -201,7 +213,7 @@ IO.writeTiff = function (planes, w, h, opt) {
   for (p = 0; p < np; p++) {
     var first = p === 0, ents = [];
     ents.push([256, 4, 1, w], [257, 4, 1, h], [258, 3, 1, bytes * 8], [259, 3, 1, 1], [262, 3, 1, 1]);
-    if (first) ents.push([270, 2, descB.length, descOff]);
+    if (first) ents.push([270, 2, descCount, descOff]);
     ents.push([273, 4, 1, dataStart + p * dataBytes], [277, 3, 1, 1], [278, 3, 1, h], [279, 4, 1, dataBytes]);
     if (hasRes) ents.push([282, 5, 1, resOff], [283, 5, 1, resOff + 8], [296, 3, 1, 1]);
     if (isF) ents.push([339, 3, 1, 3]);
@@ -246,7 +258,8 @@ IO.geojson = function (rings, rows, name, ppu, unit, kint, minv, otype) {
     var coords = polys.map(function (pl) { var rs = [pl.outer].concat(pl.holes); return rs.map(function (ring) { var c = ring.map(function (p) { return [p[0], p[1]]; }); c.push([ring[0][0], ring[0][1]]); return c; }); });
     var geom = coords.length === 1 ? { type: 'Polygon', coordinates: coords[0] } : { type: 'MultiPolygon', coordinates: coords };
     var ms = [['Area ' + u + '^2', r.area * k * k], ['Perimeter ' + u, r.perim * k], ['Circularity', r.circ], ['Major axis ' + u, r.major * k], ['Minor axis ' + u, r.minor * k], ['Mean intensity', r.mean * kint + minv]];
-    feats.push({ type: 'Feature', geometry: geom, properties: { objectType: otype || 'detection', name: 'LUMEN ' + r.id, classification: { name: 'LUMEN', color: [255, 43, 214] }, measurements: ms.map(function (m) { return { name: m[0], value: +m[1].toFixed(6) }; }), isLocked: false } });
+    /* objet classé (outil Classer) : sa classe et sa couleur partent dans QuPath */
+    feats.push({ type: 'Feature', geometry: geom, properties: { objectType: otype || 'detection', name: 'LUMEN ' + r.id, classification: r.clsName ? { name: r.clsName, color: r.clsColor || [255, 43, 214] } : { name: 'LUMEN', color: [255, 43, 214] }, measurements: ms.map(function (m) { return { name: m[0], value: +m[1].toFixed(6) }; }), isLocked: false } });
   });
   return JSON.stringify({ type: 'FeatureCollection', features: feats });
 };
