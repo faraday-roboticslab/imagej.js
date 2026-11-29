@@ -268,31 +268,34 @@ IO.ijmRois = function (rings, rows, name) {
   return L.join('\n');
 };
 IO.ijmPipeline = function (steps, pid, scale) {
-  var L = ['// Équivalent ImageJ / Fiji du pipeline LUMEN ' + pid + '.', '// ATTENTION : correspondance APPROXIMATIVE (algorithmes proches mais non identiques). Comparez les comptages avant de conclure.', '// Les commandes « Auto Local Threshold » exigent le plugin Fiji du même nom.', 'run("8-bit");'];
+  var act = steps.filter(function (s) { return s.on !== false; }), exact = act.length > 0 && act.every(function (s) { return (s.op === 'channel' && s.conv === 'ij' && s.ch === 'gray') || (s.op === 'background' && s.method === 'ij') || (s.op === 'threshold' && (/^ij_/.test(s.method) || s.method === 'manual')) || s.op === 'fill' || s.op === 'invert' || (s.op === 'watershed' && s.mode === 'ij') || (s.op === 'analyze' && s.mode === 'ij'); });
+  var L = ['// Équivalent ImageJ / Fiji du pipeline LUMEN ' + pid + '.', exact ? '// Correspondance EXACTE : toutes les étapes sont en mode ImageJ (algorithmes portés ligne à ligne, validés pixel à pixel contre ImageJ).' : '// ATTENTION : correspondance APPROXIMATIVE pour les étapes hors mode ImageJ. Le préréglage « Compatibilité Fiji » donne une correspondance exacte.', '// Les commandes « Auto Local Threshold » exigent le plugin Fiji du même nom.', 'run("8-bit");'];
+  if (exact) L.push('id = getImageID(); run("Duplicate...", "title=lumen_mesure"); selectImage(id); // copie 8 bits pour les mesures d\'intensité');
   if (scale) L.push('run("Set Scale...", "distance=' + scale.ppu + ' known=1 unit=' + (scale.unit === 'µm' ? 'um' : scale.unit) + '");');
   var mm = { otsu: 'Otsu', li: 'Li', triangle: 'Triangle', isodata: 'IsoData' }, thrDone = false, minA = 0, maxA = 'Infinity', circ = 0, edges = false;
   steps.forEach(function (s, i) {
     if (s.on === false) return; L.push('// étape ' + (i + 1) + ' : ' + s.op);
     switch (s.op) {
       case 'channel': if (s.ch !== 'gray') L.push('// canal ' + s.ch + ' : utilisez Image > Color > Split Channels puis sélectionnez le canal'); break;
-      case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + '"); // approximation (LUMEN soustrait un flou gaussien)'); break;
+      case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + (s.method === 'ij' ? (s.bg === 'light' ? ' light' : '') + '");' : '"); // approximation (LUMEN soustrait un flou gaussien)')); break;
       case 'blur': L.push('run("Gaussian Blur...", "sigma=' + s.sigma + '");'); break;
       case 'bc': L.push('// luminosité ' + s.b + ' / contraste ×' + s.c + ' : à régler via Image > Adjust > Brightness/Contrast'); break;
       case 'invert': L.push('run("Invert");'); break;
       case 'threshold':
         if (s.method === 'adaptive') L.push('run("Auto Local Threshold", "method=Mean radius=' + s.radius + ' parameter_1=' + (s.objects === 'bright' ? -s.offset : s.offset) + ' parameter_2=0 ' + (s.objects === 'bright' ? 'white' : '') + '");');
         else if (s.method === 'manual') L.push('setThreshold(' + (s.objects === 'bright' ? (s.value + 1) + ', 255' : '0, ' + s.value) + ');');
-        else L.push('setAutoThreshold("' + mm[s.method] + (s.objects === 'bright' ? ' dark' : '') + '");');
+        else L.push('setAutoThreshold("' + (/^ij_/.test(s.method) ? s.method.slice(3) : mm[s.method]) + (s.objects === 'bright' ? ' dark' : '') + '");');
         L.push('setOption("BlackBackground", true); run("Convert to Mask");'); thrDone = true; break;
       case 'morph': { var cmd = { open: 'Open', close: 'Close', erode: 'Erode', dilate: 'Dilate' }[s.mode]; for (var q = 0; q < s.n; q++) L.push('run("' + cmd + '");'); break; }
       case 'stardist': L.push('run("Command From Macro", "command=[de.csbdresden.stardist.StarDist2D], args=[\'input\':\'" + getTitle() + "\', \'modelChoice\':\'' + (s.kind === 'he' ? 'Versatile (H&E nuclei)' : 'Versatile (fluorescent nuclei)') + '\', \'normalizeInput\':\'true\', \'percentileBottom\':\'1.0\', \'percentileTop\':\'99.8\', \'probThresh\':\'' + (s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692478 : 0.479071)) + '\', \'nmsThresh\':\'' + s.nms + '\', \'outputType\':\'Both\', \'nTiles\':\'1\'], process=[false]"); // plugin StarDist de Fiji (site de mise à jour CSBDeep + StarDist), même modèle'); thrDone = true; break;
       case 'fill': L.push('run("Fill Holes");'); break;
-      case 'watershed': L.push('run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;
+      case 'watershed': L.push(s.mode === 'ij' ? 'run("Watershed");' : 'run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;
       case 'analyze': minA = s.minArea; maxA = s.maxArea ? s.maxArea : 'Infinity'; circ = s.minCirc; edges = s.edges; break;
     }
   });
   if (!thrDone) L.push('// pas de seuillage dans ce pipeline');
   if (steps.some(function (s) { return s.op === 'stardist' && s.on !== false; })) { L.push('// StarDist renvoie une image d\'étiquettes et remplit le gestionnaire de ROI : mesurez avec roiManager("Measure");'); return L.join('\n'); }
+  if (exact) L.push('run("Set Measurements...", "area mean centroid perimeter fit shape feret\'s integrated redirect=lumen_mesure decimal=9");');
   L.push('run("Analyze Particles...", "size=' + minA + '-' + maxA + ' pixel circularity=' + (+circ).toFixed(2) + '-1.00 show=[Count Masks] display clear ' + (edges ? 'exclude ' : '') + 'summarize add");');
   return L.join('\n');
 };

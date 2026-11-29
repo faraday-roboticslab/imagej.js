@@ -14,3 +14,5 @@ Données de test supplémentaires (non intégrées) : images d'essai de StarDist
 
 Cellpose : seul l'algorithme de reconstruction des masques (Stringer et al., Nature Methods 2021 ; code d'origine en BSD-3-Clause) est réimplémenté en JavaScript. Aucun poids Cellpose n'est distribué : les modèles pré-entraînés ont été entraînés sur des données en CC-BY-NC et sont signalés par leurs auteurs comme réservés à un usage non commercial.
 QuPath (GPL-3) : aucun code repris, interopérabilité par fichiers GeoJSON uniquement.
+
+Portages ImageJ (lumen/src/ijport.js) : traduction en JavaScript de code d'ImageJ 1.x (domaine public, Wayne Rasband et contributeurs, NIH) : AutoThresholder (méthodes de G. Landini et auteurs cités dans le source), BackgroundSubtracter (rolling ball de Sternberg, code de M. Castle, K. Schulz, M. Schmid), EDM et MaximumFinder (M. Schmid), ParticleAnalyzer, Wand, PolygonRoi, EllipseFitter (B. Rodieck), Roi.getFeretValues. Aucun code de Fiji ou de QuPath (GPL) n'est repris.

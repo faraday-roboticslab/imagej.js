@@ -215,6 +215,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <select id="preset" style="flex:1">
      <option value="nuclei">Noyaux / cellules claires sur fond sombre</option>
      <option value="stardist">🧠 StarDist : noyaux en fluorescence (IA)</option>
+     <option value="fiji">🔬 Compatibilité Fiji (identique à ImageJ)</option>
      <option value="stardist_he">🧠 StarDist : noyaux H&amp;E (IA)</option>
      <option value="dark">Particules sombres sur fond clair</option>
      <option value="uneven">Fond très inégal (seuillage local)</option>
@@ -1517,7 +1518,7 @@ var LZString=function(){var r=String.fromCharCode,o="ABCDEFGHIJKLMNOPQRSTUVWXYZa
 /* LUMEN core : algorithmes d'analyse d'image (purs, sans DOM) */
 (function (root) {
 'use strict';
-var C = { VERSION: '0.8' };
+var C = { VERSION: '0.9' };
 
 /* ---------- canaux & points ---------- */
 C.toChannel = function (rgba, w, h, ch) {
@@ -2224,6 +2225,1527 @@ C.cpFlowError = function (labels, nl, dY, dX, w, h) {
 if (typeof module !== 'undefined' && module.exports) module.exports = C; else root.LumenCore = C;
 })(typeof self !== 'undefined' ? self : this);
 
+/* ---------------- seuillages automatiques d'ImageJ (AutoThresholder.java, domaine public), traduits ligne à ligne ---------------- */
+(function (root) {
+'use strict';
+var T = { subOne: true };
+T.METHODS = ['Default', 'Huang', 'Intermodes', 'IsoData', 'IJ_IsoData', 'Li', 'MaxEntropy', 'Mean', 'MinError', 'Minimum', 'Moments', 'Otsu', 'Percentile', 'RenyiEntropy', 'Shanbhag', 'Triangle', 'Yen'];
+T.bilevel = function (data) { /* image à deux niveaux : seuil entre les deux */
+  let first = -1, second = -1, n = 0;
+  for (let i = 0; i < data.length; i++) { if (data[i] > 0) { n++; if (n > 2) return -1; if (first < 0) first = i; else second = i; } }
+  return n === 1 ? first - (T.subOne ? 1 : 0) : n === 2 ? second - (T.subOne ? 1 : 0) : -1;
+};
+/* histogramme (256 classes ou plus) -> seuil, comme AutoThresholder.getThreshold */
+T.getThreshold = function (method, histogram) {
+  let threshold = T.bilevel(histogram); if (threshold >= 0) return threshold;
+  let minbin = 0, maxbin = -1, h2 = histogram;
+  if (histogram.length > 256) { minbin = -1; for (let i = 0; i < histogram.length; i++) if (histogram[i] > 0) maxbin = i; for (let i = histogram.length - 1; i >= 0; i--) if (histogram[i] > 0) minbin = i; h2 = new Int32Array(maxbin - minbin + 1); for (let i = minbin; i <= maxbin; i++) h2[i - minbin] = histogram[i]; }
+  const f = { Default: T.defaultIsoData, IJ_IsoData: T.IJIsoData, MinError: T.MinErrorI }[method] || T[method]; if (!f) throw new Error('Méthode de seuillage inconnue : ' + method);
+  threshold = f(h2 instanceof Int32Array ? h2 : Int32Array.from(h2)); if (threshold === -1) threshold = 0; return threshold + minbin;
+};
+T.defaultIsoData = function (data) {
+		
+		let n = Math.trunc(data.length);
+		let data2 = new Int32Array(n);
+		let mode = Math.trunc(0), maxCount = Math.trunc(0);
+		for (let i=0; i<n; i++) {
+			let count = Math.trunc(data[i]);
+			data2[i] = data[i];
+			if (data2[i]>maxCount) {
+				maxCount = Math.trunc(data2[i]);
+				mode = Math.trunc(i);
+			}
+		}
+		let maxCount2 = Math.trunc(0);
+		for (let i = 0; i<n; i++) {
+			if ((data2[i]>maxCount2) && (i!=mode))
+				maxCount2 = Math.trunc(data2[i]);
+		}
+		let hmax = Math.trunc(maxCount);
+		if ((hmax>(maxCount2*2)) && (maxCount2!=0)) {
+			hmax = Math.trunc(Math.trunc((maxCount2 * 1.5)));
+			data2[mode] = hmax;
+		}
+		return Math.trunc(T.IJIsoData(data2));
+	};
+T.IJIsoData = function (data) {
+		
+		let level = 0;
+		let maxValue = Math.trunc(data.length - 1);
+		let result = 0, sum1 = 0, sum2 = 0, sum3 = 0, sum4 = 0;
+		let count0 = Math.trunc(data[0]);
+		data[0] = 0; 
+		let countMax = Math.trunc(data[maxValue]);
+		data[maxValue] = 0;
+		let min = Math.trunc(0);
+		while ((data[min]==0) && (min<maxValue))
+			min++;
+		let max = Math.trunc(maxValue);
+		while ((data[max]==0) && (max>0))
+			max--;
+		if (min>=max) {
+			data[0]= count0; data[maxValue]=countMax;
+			level = Math.trunc(data.length/2);
+			return Math.trunc(level);
+		}
+		let movingIndex = Math.trunc(min);
+		let inc = Math.trunc(Math.max(max/40, 1));
+		do {
+			sum1=sum2=sum3=sum4=0.0;
+			for (let i=min; i<=movingIndex; i++) {
+				sum1 += i*data[i];
+				sum2 += data[i];
+			}
+			for (let i=(movingIndex+1); i<=max; i++) {
+				sum3 += i*data[i];
+				sum4 += data[i];
+			}			
+			result = (sum1/sum2 + sum3/sum4)/2.0;
+			movingIndex++;
+		} while ((movingIndex+1)<=result && movingIndex<max-1);
+		data[0]= count0; data[maxValue]=countMax;
+		level = Math.trunc(Math.trunc(Math.round(result)));
+		return Math.trunc(level);
+	};
+T.IJDefault = function (data) {
+		
+		let level = 0;
+		let maxValue = Math.trunc(data.length - 1);
+		let result = 0, sum1 = 0, sum2 = 0, sum3 = 0, sum4 = 0;
+		
+		let min = Math.trunc(0);
+		while ((data[min]==0) && (min<maxValue))
+			min++;
+		let max = Math.trunc(maxValue);
+		while ((data[max]==0) && (max>0))
+			max--;
+		if (min>=max) {
+			level = Math.trunc(data.length/2);
+			return Math.trunc(level);
+		}
+		
+		let movingIndex = Math.trunc(min);
+		let inc = Math.trunc(Math.max(max/40, 1));
+		do {
+			sum1=sum2=sum3=sum4=0.0;
+			for (let i=min; i<=movingIndex; i++) {
+				sum1 += i*data[i];
+				sum2 += data[i];
+			}
+			for (let i=(movingIndex+1); i<=max; i++) {
+				sum3 += i*data[i];
+				sum4 += data[i];
+			}			
+			result = (sum1/sum2 + sum3/sum4)/2.0;
+			movingIndex++;
+		} while ((movingIndex+1)<=result && movingIndex<max-1);
+		
+		
+		level = Math.trunc(Math.trunc(Math.round(result)));
+		return Math.trunc(level);
+	};
+T.Huang = function (data) {
+ 		
+ 		
+ 		
+ 		
+		
+		
+		let threshold = Math.trunc(-1);
+		let ih = 0, it = 0;
+		let first_bin = 0;
+		let last_bin = 0;
+		let sum_pix = 0;
+		let num_pix = 0;
+		let term = 0;
+		let ent = 0;  
+		let min_ent = 0; 
+		let mu_x = 0;
+
+		
+		first_bin = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ ) {
+			if ( data[ih] != 0 ) {
+				first_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		last_bin = Math.trunc(data.length - 1);
+		for (ih = Math.trunc(data.length - 1); ih >= first_bin; ih-- ) {
+			if ( data[ih] != 0 ) {
+				last_bin = Math.trunc(ih);
+				break;
+ 			}
+ 		}
+		term = 1.0 /  ( last_bin - first_bin );
+		let mu_0 = new Float64Array(data.length);
+		sum_pix = Math.trunc(num_pix = 0);
+		for ( ih = Math.trunc(first_bin); ih < data.length; ih++ ){
+			sum_pix += ih * data[ih];
+			num_pix += data[ih];
+			
+			mu_0[ih] = sum_pix /  num_pix;
+		}
+ 
+		let mu_1 = new Float64Array(data.length);
+		sum_pix = Math.trunc(num_pix = 0);
+		for ( ih = Math.trunc(last_bin); ih > 0; ih-- ){
+			sum_pix += ih * data[ih];
+			num_pix += data[ih];
+			
+			mu_1[ih - 1] = sum_pix /  num_pix;
+		}
+
+		
+		threshold = Math.trunc(-1);
+		min_ent = Number.MAX_VALUE;
+		for ( it = Math.trunc(0); it < data.length; it++ ){
+			ent = 0.0;
+			for ( ih = Math.trunc(0); ih <= it; ih++ ) {
+				
+				mu_x = 1.0 / ( 1.0 + term * Math.abs ( ih - mu_0[it] ) );
+				if ( !((mu_x  < 1e-06 ) || ( mu_x > 0.999999))) {
+					
+					ent += data[ih] * ( -mu_x * Math.log ( mu_x ) - ( 1.0 - mu_x ) * Math.log ( 1.0 - mu_x ) );
+				}
+			}
+
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ ) {
+				
+				mu_x = 1.0 / ( 1.0 + term * Math.abs ( ih - mu_1[it] ) );
+				if ( !((mu_x  < 1e-06 ) || ( mu_x > 0.999999))) {
+					
+					ent += data[ih] * ( -mu_x * Math.log ( mu_x ) - ( 1.0 - mu_x ) * Math.log ( 1.0 - mu_x ) );
+				}
+			}
+			
+			if ( ent < min_ent ) {
+				min_ent = ent;
+				threshold = Math.trunc(it);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.bimodalTest = function (y) {
+		let len = Math.trunc(y.length);
+		let b = false;
+		let modes = Math.trunc(0);
+ 
+		for (let k=1;k<len-1;k++){
+			if (y[k-1] < y[k] && y[k+1] < y[k]) {
+				modes++;
+				if (modes>2)
+					return false;
+			}
+		}
+		if (modes == 2)
+			b = true;
+		return b;
+	};
+T.Intermodes = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		let iHisto = new Float64Array(data.length);
+		let iter = Math.trunc(0);
+		let threshold = Math.trunc(-1);
+		for (let i=0; i<data.length; i++)
+			iHisto[i]= data[i];
+
+		while (!T.bimodalTest(iHisto) ) {
+			 
+			let previous = 0, current = 0, next = iHisto[0];
+			for (let i = 0; i < data.length - 1; i++) {
+				previous = current;
+				current = next;
+				next = iHisto[i + 1];
+				iHisto[i] = (previous + current + next) / 3;
+			}
+			iHisto[data.length - 1] = (current + next) / 3;
+			iter++;
+			if (iter>10000) {
+				threshold = Math.trunc(-1);
+				
+				return Math.trunc(threshold);
+			}
+		}
+
+		
+		let tt = Math.trunc(0);
+		for (let i=1; i<data.length - 1; i++) {
+			if (iHisto[i-1] < iHisto[i] && iHisto[i+1] < iHisto[i]){
+				tt += i;
+				
+			}
+		}
+		threshold = Math.trunc(Math.trunc(Math.floor(tt/2.0)));
+		return Math.trunc(threshold);
+	};
+T.IsoData = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+
+		
+		
+		
+		
+		
+		
+		
+		let i = 0, l = 0, toth = 0, totl = 0, h = 0, g = Math.trunc(0);
+		for (i = Math.trunc(1); i < data.length; i++){
+			if (data[i] > 0){
+				g = Math.trunc(i + 1);
+				break;
+			}
+		}
+		while (true){
+			l = Math.trunc(0);
+			totl = Math.trunc(0);
+			for (i = Math.trunc(0); i < g; i++) {
+				 totl = Math.trunc(totl + data[i]);
+				 l = Math.trunc(l + (data[i] * i));
+			}
+			h = Math.trunc(0);
+			toth = Math.trunc(0);
+			for (i = Math.trunc(g + 1); i < data.length; i++){
+				toth += data[i];
+				h += (data[i]*i);
+			}
+			if (totl > 0 && toth > 0){
+				l = Math.trunc(l / (totl));
+				h = Math.trunc(h / (toth));
+				if (g == Math.trunc(Math.round((l + h) / 2.0)))
+					break;
+			}
+			g++;
+			if (g >data.length-2){
+				
+				return Math.trunc(-1);
+			}
+		}
+		return Math.trunc(g);
+	};
+T.Li = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		let threshold = 0;
+		let ih = 0;
+		let num_pixels = 0;
+		let sum_back = 0; 
+		let sum_obj = 0;  
+		let num_back = 0; 
+		let num_obj = 0;  
+		let old_thresh = 0;
+		let new_thresh = 0;
+		let mean_back = 0; 
+		let mean_obj = 0;  
+		let mean = 0;  
+		let tolerance = 0; 
+		let temp = 0;
+
+		tolerance=0.5;
+		num_pixels = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			num_pixels += data[ih];
+
+		
+		mean = 0.0;
+		for ( ih = Math.trunc(0); ih < data.length; ih++ ) 
+			mean += ih * data[ih];
+		mean /= num_pixels;
+		
+		new_thresh = mean;
+
+		do{
+			old_thresh = new_thresh;
+			threshold = Math.trunc(Math.trunc((old_thresh + 0.5)));	
+			
+			
+			sum_back = Math.trunc(0);
+			num_back = Math.trunc(0);
+			for ( ih = Math.trunc(0); ih <= threshold; ih++ ) {
+				sum_back += ih * data[ih];
+				num_back += data[ih];
+			}
+			mean_back = ( num_back == 0 ? 0.0 : ( sum_back /  num_back ) );
+			
+			sum_obj = Math.trunc(0);
+			num_obj = Math.trunc(0);
+			for ( ih = Math.trunc(threshold + 1); ih < data.length; ih++ ) {
+				sum_obj += ih * data[ih];
+				num_obj += data[ih];
+			}
+			mean_obj = ( num_obj == 0 ? 0.0 : ( sum_obj /  num_obj ) );
+
+			
+			
+			
+			
+			
+			
+			
+			
+			temp = ( mean_back - mean_obj ) / ( Math.log ( mean_back ) - Math.log ( mean_obj ) );
+
+			if (temp < -2.220446049250313E-16)
+				new_thresh = Math.trunc((temp - 0.5));
+			else
+				new_thresh = Math.trunc((temp + 0.5));
+			
+		}
+		while ( Math.abs ( new_thresh - old_thresh ) > tolerance );
+		return Math.trunc(threshold);
+	};
+T.MaxEntropy = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		let threshold = Math.trunc(-1);
+		let ih = 0, it = 0;
+		let first_bin = 0;
+		let last_bin = 0;
+		let tot_ent = 0;  
+		let max_ent = 0;  
+		let ent_back = 0; 
+		let ent_obj = 0;  
+		let norm_histo = new Float64Array(data.length); 
+		let P1 = new Float64Array(data.length); 
+		let P2 = new Float64Array(data.length);
+
+		let total = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			total+=data[ih];
+
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			norm_histo[ih] = data[ih]/total;
+
+		P1[0]=norm_histo[0];
+		P2[0]=1.0-P1[0];
+		for (ih = Math.trunc(1); ih < data.length; ih++ ){
+			P1[ih]= P1[ih-1] + norm_histo[ih];
+			P2[ih]= 1.0 - P1[ih];
+		}
+
+		
+		first_bin = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ ) {
+			if ( !(Math.abs(P1[ih])<2.220446049250313E-16)) {
+				first_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		last_bin = Math.trunc(data.length - 1);
+		for (ih = Math.trunc(data.length - 1); ih >= first_bin; ih-- ) {
+			if ( !(Math.abs(P2[ih])<2.220446049250313E-16)) {
+				last_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		
+		max_ent = 4.9e-324;
+
+		for ( it = Math.trunc(first_bin); it <= last_bin; it++ ) {
+			
+			ent_back = 0.0;
+			for ( ih = Math.trunc(0); ih <= it; ih++ )  {
+				if ( data[ih] !=0 ) {
+					ent_back -= ( norm_histo[ih] / P1[it] ) * Math.log ( norm_histo[ih] / P1[it] );
+				}
+			}
+
+			
+			ent_obj = 0.0;
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ ){
+				if (data[ih]!=0){
+				ent_obj -= ( norm_histo[ih] / P2[it] ) * Math.log ( norm_histo[ih] / P2[it] );
+				}
+			}
+
+			
+			tot_ent = ent_back + ent_obj;
+
+			
+			if ( max_ent < tot_ent ) {
+				max_ent = tot_ent;
+				threshold = Math.trunc(it);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.Mean = function (data) {
+		
+		
+		
+		
+		let threshold = Math.trunc(-1);
+		let tot = Math.trunc(0), sum = Math.trunc(0);
+		for (let i=0; i<data.length; i++){
+			tot+= data[i];
+			sum+=( Math.trunc(i)* Math.trunc(data[i]));
+		}
+		threshold = Math.trunc(Math.trunc(Math.floor(sum/tot)));
+		return Math.trunc(threshold);
+	};
+T.MinErrorI = function (data) {
+		  
+		 
+		
+		
+		
+		
+
+		let threshold = Math.trunc(T.Mean(data)); 
+		let Tprev = Math.trunc(-2);
+		let mu = 0, nu = 0, p = 0, q = 0, sigma2 = 0, tau2 = 0, w0 = 0, w1 = 0, w2 = 0, sqterm = 0, temp = 0;
+		
+		while (threshold!=Tprev){
+			
+			mu = T.B(data, threshold)/T.A(data, threshold);
+			nu = (T.B(data, data.length - 1)-T.B(data, threshold))/(T.A(data, data.length - 1)-T.A(data, threshold));
+			p = T.A(data, threshold)/T.A(data, data.length - 1);
+			q = (T.A(data, data.length - 1)-T.A(data, threshold)) / T.A(data, data.length - 1);
+			sigma2 = T.C(data, threshold)/T.A(data, threshold)-(mu*mu);
+			tau2 = (T.C(data, data.length - 1)-T.C(data, threshold)) / (T.A(data, data.length - 1)-T.A(data, threshold)) - (nu*nu);
+
+			
+			w0 = 1.0/sigma2-1.0/tau2;
+			w1 = mu/sigma2-nu/tau2;
+			w2 = (mu*mu)/sigma2 - (nu*nu)/tau2 + Math.log10((sigma2*(q*q))/(tau2*(p*p)));
+
+			
+			sqterm = (w1*w1)-w0*w2;
+			if (sqterm < 0) {
+				
+				return Math.trunc(threshold);
+			}
+
+			
+			Tprev = Math.trunc(threshold);
+			temp = (w1+Math.sqrt(sqterm))/w0;
+
+			if ( isNaN(temp)) {
+				
+				threshold = Math.trunc(Tprev);
+			}
+			else
+				threshold = Math.trunc(Math.trunc(Math.floor(temp)));
+			
+		}
+		return Math.trunc(threshold);
+	};
+T.A = function (y, j) {
+		let x = 0;
+		for (let i=0;i<=j;i++)
+			x+=y[i];
+		return x;
+	};
+T.B = function (y, j) {
+		let x = 0;
+		for (let i=0;i<=j;i++)
+			x+=i*y[i];
+		return x;
+	};
+T.C = function (y, j) {
+		let x = 0;
+		for (let i=0;i<=j;i++)
+			x+=i*i*y[i];
+		return x;
+	};
+T.Minimum = function (data) {
+		if (data.length < 2)
+			return Math.trunc(0);
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		let iter = Math.trunc(0);
+		let threshold = Math.trunc(-1);
+		let max = Math.trunc(-1);
+		let iHisto = new Float64Array(data.length);
+
+		for (let i=0; i<data.length; i++){
+			iHisto[i]= data[i];
+			if (data[i]>0) max = Math.trunc(i);
+		}
+		let tHisto = new Float64Array(iHisto.length); 
+		while (!T.bimodalTest(iHisto) ) {
+			 
+			for (let i=1; i<data.length - 1; i++)
+				tHisto[i]= (iHisto[i-1] + iHisto[i] +iHisto[i+1])/3;
+			tHisto[0] = (iHisto[0]+iHisto[1])/3; 
+			tHisto[data.length - 1] = (iHisto[data.length - 2]+iHisto[data.length - 1])/3; 
+			iHisto.set(tHisto.subarray(0, (0) + (iHisto.length)), 0) ; 
+			iter++;
+			if (iter>10000) {
+				threshold = Math.trunc(-1);
+				
+				return Math.trunc(threshold);
+			}
+		}
+		
+		
+		for (let i=1; i<max; i++) {
+			
+			if (iHisto[i-1] > iHisto[i] && iHisto[i+1] >= iHisto[i]){
+				threshold = Math.trunc(i);
+				break;
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.Moments = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		let total = 0;
+		let m0 = 1.0, m1 = 0.0, m2 = 0.0, m3 = 0.0, sum = 0.0, p0 = 0.0;
+		let cd = 0, c0 = 0, c1 = 0, z0 = 0, z1 = 0;	
+		let threshold = Math.trunc(-1);
+
+		let histo = new Float64Array(data.length);
+
+		for (let i=0; i<data.length; i++)
+			total+=data[i];
+
+		for (let i=0; i<data.length; i++)
+			histo[i]=(data[i]/total); 
+
+		
+		for (let i = 0; i < data.length; i++ ){
+			m1 += i * histo[i];
+			m2 += i * i * histo[i];
+			m3 += i * i * i * histo[i];
+		}
+		
+		cd = m0 * m2 - m1 * m1;
+		c0 = ( -m2 * m2 + m1 * m3 ) / cd;
+		c1 = ( m0 * -m3 + m2 * m1 ) / cd;
+		z0 = 0.5 * ( -c1 - Math.sqrt ( c1 * c1 - 4.0 * c0 ) );
+		z1 = 0.5 * ( -c1 + Math.sqrt ( c1 * c1 - 4.0 * c0 ) );
+		p0 = ( z1 - m1 ) / ( z1 - z0 );  
+
+		
+		
+		sum=0;
+		for (let i=0; i<data.length; i++){
+			sum+=histo[i];
+			if (sum>p0) {
+				threshold = Math.trunc(i);
+				break;
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.Otsu = function (data) {
+		
+		
+		
+		
+		let ih = 0;
+		let threshold = Math.trunc(-1);
+		let num_pixels = Math.trunc(0);
+		let total_mean = 0;	
+		let bcv = 0, term = 0;	
+		let max_bcv = 0;		
+		let cnh = new Float64Array(data.length);	
+		let mean = new Float64Array(data.length); 
+		let histo = new Float64Array(data.length);
+
+		
+		for ( ih = Math.trunc(0); ih < data.length; ih++ )
+			num_pixels = Math.trunc(num_pixels+data[ih]);
+	
+		term = 1.0 /  num_pixels;
+
+		
+		for ( ih = Math.trunc(0); ih < data.length; ih++ ) {
+			histo[ih] = term * data[ih];
+		}
+
+		
+		cnh[0] = histo[0];
+		for ( ih = Math.trunc(1); ih < data.length; ih++ ) {
+			cnh[ih] = cnh[ih - 1] + histo[ih];
+		}
+
+		mean[0] = 0.0;
+
+		for ( ih = Math.trunc(0 + 1); ih <data.length; ih++ ) {
+			mean[ih] = mean[ih - 1] + ih * histo[ih];
+		}
+
+		total_mean = mean[data.length-1];
+
+		
+		threshold = Math.trunc((-2147483648));
+		max_bcv = 0.0;
+
+		for ( ih = Math.trunc(0); ih < data.length; ih++ ) {
+			bcv = total_mean * cnh[ih] - mean[ih];
+			bcv *= bcv / ( cnh[ih] * ( 1.0 - cnh[ih] ) );
+
+			if ( max_bcv < bcv ) {
+				max_bcv = bcv;
+				threshold = Math.trunc(ih);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.Percentile = function (data) {
+		
+		
+		
+		
+		
+		
+
+		let iter = Math.trunc(0);
+		let threshold = Math.trunc(-1);
+		let ptile = 0.5; 
+		let avec = new Float64Array(data.length);
+
+		for (let i=0; i<data.length; i++)
+			avec[i]=0.0;
+
+		let total = T.partialSum(data, data.length - 1);
+		let temp = 1.0;
+		for (let i=0; i<data.length; i++){
+			avec[i]=Math.abs((T.partialSum(data, i)/total)-ptile);
+			
+			if (avec[i]<temp) {
+				temp = avec[i];
+				threshold = Math.trunc(i);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.partialSum = function (y, j) {
+		let x = 0;
+		for (let i=0;i<=j;i++)
+			x+=y[i];
+		return x;
+	};
+T.RenyiEntropy = function (data) {
+		
+		
+		
+		
+		
+		
+
+		let threshold = 0; 
+		let opt_threshold = 0;
+
+		let ih = 0, it = 0;
+		let first_bin = 0;
+		let last_bin = 0;
+		let tmp_var = 0;
+		let t_star1 = 0, t_star2 = 0, t_star3 = 0;
+		let beta1 = 0, beta2 = 0, beta3 = 0;
+		let alpha = 0;
+		let term = 0;
+		let tot_ent = 0;  
+		let max_ent = 0;  
+		let ent_back = 0; 
+		let ent_obj = 0;  
+		let omega = 0;
+		let norm_histo = new Float64Array(data.length); 
+		let P1 = new Float64Array(data.length); 
+		let P2 = new Float64Array(data.length);
+
+		let total = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			total+=data[ih];
+
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			norm_histo[ih] = data[ih]/total;
+
+		P1[0]=norm_histo[0];
+		P2[0]=1.0-P1[0];
+		for (ih = Math.trunc(1); ih < data.length; ih++ ){
+			P1[ih]= P1[ih-1] + norm_histo[ih];
+			P2[ih]= 1.0 - P1[ih];
+		}
+
+		
+		first_bin = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ ) {
+			if ( !(Math.abs(P1[ih])<2.220446049250313E-16)) {
+				first_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		last_bin = Math.trunc(data.length - 1);
+		for (ih = Math.trunc(data.length - 1); ih >= first_bin; ih-- ) {
+			if ( !(Math.abs(P2[ih])<2.220446049250313E-16)) {
+				last_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		
+		
+		threshold = Math.trunc(0); 
+		max_ent = 0.0;
+
+		for ( it = Math.trunc(first_bin); it <= last_bin; it++ ) {
+			
+			ent_back = 0.0;
+			for ( ih = Math.trunc(0); ih <= it; ih++ )  {
+				if ( data[ih] !=0 ) {
+					ent_back -= ( norm_histo[ih] / P1[it] ) * Math.log ( norm_histo[ih] / P1[it] );
+				}
+			}
+
+			
+			ent_obj = 0.0;
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ ){
+				if (data[ih]!=0){
+				ent_obj -= ( norm_histo[ih] / P2[it] ) * Math.log ( norm_histo[ih] / P2[it] );
+				}
+			}
+
+			
+			tot_ent = ent_back + ent_obj;
+
+			
+
+			if ( max_ent < tot_ent ) {
+				max_ent = tot_ent;
+				threshold = Math.trunc(it);
+			}
+		}
+		t_star2 = Math.trunc(threshold);
+
+		
+		threshold = Math.trunc(0); 
+		max_ent = 0.0;
+		alpha = 0.5;
+		term = 1.0 / ( 1.0 - alpha );
+		for ( it = Math.trunc(first_bin); it <= last_bin; it++ ) {
+			
+			ent_back = 0.0;
+			for ( ih = Math.trunc(0); ih <= it; ih++ )
+				ent_back += Math.sqrt ( norm_histo[ih] / P1[it] );
+
+			
+			ent_obj = 0.0;
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ )
+				ent_obj += Math.sqrt ( norm_histo[ih] / P2[it] );
+
+			
+			tot_ent = term * ( ( ent_back * ent_obj ) > 0.0 ? Math.log ( ent_back * ent_obj ) : 0.0);
+
+			if ( tot_ent > max_ent ){
+				max_ent = tot_ent;
+				threshold = Math.trunc(it);
+			}
+		}
+
+		t_star1 = Math.trunc(threshold);
+
+		threshold = Math.trunc(0); 
+		max_ent = 0.0;
+		alpha = 2.0;
+		term = 1.0 / ( 1.0 - alpha );
+		for ( it = Math.trunc(first_bin); it <= last_bin; it++ ) {
+			
+			ent_back = 0.0;
+			for ( ih = Math.trunc(0); ih <= it; ih++ )
+				ent_back += ( norm_histo[ih] * norm_histo[ih] ) / ( P1[it] * P1[it] );
+
+			
+			ent_obj = 0.0;
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ )
+				ent_obj += ( norm_histo[ih] * norm_histo[ih] ) / ( P2[it] * P2[it] );
+
+			
+			tot_ent = term *( ( ent_back * ent_obj ) > 0.0 ? Math.log(ent_back * ent_obj ): 0.0 );
+
+			if ( tot_ent > max_ent ){
+				max_ent = tot_ent;
+				threshold = Math.trunc(it);
+			}
+		}
+
+		t_star3 = Math.trunc(threshold);
+
+		
+		if ( t_star2 < t_star1 ){
+			tmp_var = Math.trunc(t_star1);
+			t_star1 = Math.trunc(t_star2);
+			t_star2 = Math.trunc(tmp_var);
+		}
+		if ( t_star3 < t_star2 ){
+			tmp_var = Math.trunc(t_star2);
+			t_star2 = Math.trunc(t_star3);
+			t_star3 = Math.trunc(tmp_var);
+		}
+		if ( t_star2 < t_star1 ) {
+			tmp_var = Math.trunc(t_star1);
+			t_star1 = Math.trunc(t_star2);
+			t_star2 = Math.trunc(tmp_var);
+		}
+
+		
+		if ( Math.abs ( t_star1 - t_star2 ) <= 5 )  {
+			if ( Math.abs ( t_star2 - t_star3 ) <= 5 ) {
+				beta1 = Math.trunc(1);
+				beta2 = Math.trunc(2);
+				beta3 = Math.trunc(1);
+			}
+			else {
+				beta1 = Math.trunc(0);
+				beta2 = Math.trunc(1);
+				beta3 = Math.trunc(3);
+			}
+		}
+		else {
+			if ( Math.abs ( t_star2 - t_star3 ) <= 5 ) {
+				beta1 = Math.trunc(3);
+				beta2 = Math.trunc(1);
+				beta3 = Math.trunc(0);
+			}
+			else {
+				beta1 = Math.trunc(1);
+				beta2 = Math.trunc(2);
+				beta3 = Math.trunc(1);
+			}
+		}
+		
+		
+		omega = P1[t_star3] - P1[t_star1];
+		opt_threshold = Math.trunc(Math.trunc((t_star1 * ( P1[t_star1] + 0.25 * omega * beta1 ) + 0.25 * t_star2 * omega * beta2  + t_star3 * ( P2[t_star3] + 0.25 * omega * beta3 ))));
+
+		return Math.trunc(opt_threshold);
+	};
+T.Shanbhag = function (data) {
+		
+		
+		
+		let threshold = 0;
+		let ih = 0, it = 0;
+		let first_bin = 0;
+		let last_bin = 0;
+		let term = 0;
+		let tot_ent = 0;  
+		let min_ent = 0;  
+		let ent_back = 0; 
+		let ent_obj = 0;  
+		let norm_histo = new Float64Array(data.length); 
+		let P1 = new Float64Array(data.length); 
+		let P2 = new Float64Array(data.length);
+
+		let total = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			total+=data[ih];
+
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			norm_histo[ih] = data[ih]/total;
+
+		P1[0]=norm_histo[0];
+		P2[0]=1.0-P1[0];
+		for (ih = Math.trunc(1); ih < data.length; ih++ ){
+			P1[ih]= P1[ih-1] + norm_histo[ih];
+			P2[ih]= 1.0 - P1[ih];
+		}
+
+		
+		first_bin = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ ) {
+			if ( !(Math.abs(P1[ih])<2.220446049250313E-16)) {
+				first_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		last_bin = Math.trunc(data.length - 1);
+		for (ih = Math.trunc(data.length - 1); ih >= first_bin; ih-- ) {
+			if ( !(Math.abs(P2[ih])<2.220446049250313E-16)) {
+				last_bin = Math.trunc(ih);
+				break;
+			}
+		}
+
+		
+		
+		threshold = Math.trunc(-1);
+		min_ent = Number.MAX_VALUE;
+
+		for ( it = Math.trunc(first_bin); it <= last_bin; it++ ) {
+			
+			ent_back = 0.0;
+			term = 0.5 / P1[it];
+			for ( ih = Math.trunc(1); ih <= it; ih++ )  { 
+				ent_back -= norm_histo[ih] * Math.log ( 1.0 - term * P1[ih - 1] );
+			}
+			ent_back *= term;
+
+			
+			ent_obj = 0.0;
+			term = 0.5 / P2[it];
+			for ( ih = Math.trunc(it + 1); ih < data.length; ih++ ){
+				ent_obj -= norm_histo[ih] * Math.log ( 1.0 - term * P2[ih] );
+			}
+			ent_obj *= term;
+
+			
+			tot_ent = Math.abs ( ent_back - ent_obj );
+
+			if ( tot_ent < min_ent ) {
+				min_ent = tot_ent;
+				threshold = Math.trunc(it);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+T.Triangle = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		let min = Math.trunc(0), dmax = Math.trunc(0), max = Math.trunc(0), min2 = Math.trunc(0);
+		for (let i = 0; i < data.length; i++) {
+			if (data[i]>0){
+				min = Math.trunc(i);
+				break;
+			}
+		}
+		if (min>0) min--; 
+
+		
+		
+		
+		
+		
+		for (let i = data.length - 1; i >0; i-- ) {
+			if (data[i]>0){
+				min2 = Math.trunc(i);
+				break;
+			}
+		}
+		if (min2<data.length - 1) min2++; 
+
+		for (let i =0; i < data.length; i++) {
+			if (data[i] >dmax) {
+				max = Math.trunc(i);
+				dmax = Math.trunc(data[i]);
+			}
+		}
+		
+		
+		let inverted = false;
+		if ((max-min)<(min2-max)){
+			
+			
+			inverted = true;
+			let left = Math.trunc(0);          
+			let right = Math.trunc(data.length - 1); 
+			while (left < right) {
+				
+				let temp = Math.trunc(data[left]); 
+				data[left]  = data[right]; 
+				data[right] = temp;
+				
+				left++;
+				right--;
+			}
+			min = Math.trunc(data.length - 1-min2);
+			max = Math.trunc(data.length - 1-max);
+		}
+
+		if (min == max){
+			
+			return Math.trunc(min);
+		}
+
+		
+		let nx = 0, ny = 0, d = 0;
+		
+		nx = data[max];   
+		ny = min - max;
+		d = Math.sqrt(nx * nx + ny * ny);
+		nx /= d;
+		ny /= d;
+		d = nx * min + ny * data[min];
+
+		
+		let split = Math.trunc(min);
+		let splitDistance = 0;
+		for (let i = min + 1; i <= max; i++) {
+			let newDistance = nx * i + ny * data[i] - d;
+			if (newDistance > splitDistance) {
+				split = Math.trunc(i);
+				splitDistance = newDistance;
+			}
+		}
+		split--;
+
+		if (inverted) {
+			
+			let left = Math.trunc(0); 
+			let right = Math.trunc(data.length - 1);
+			while (left < right) {
+				let temp = Math.trunc(data[left]); 
+				data[left]  = data[right]; 
+				data[right] = temp;
+				left++;
+				right--;
+			}
+			return Math.trunc((data.length - 1-split));
+		}
+		else
+			return Math.trunc(split);
+	};
+T.Yen = function (data) {
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		
+		let threshold = 0;
+		let ih = 0, it = 0;
+		let crit = 0;
+		let max_crit = 0;
+		let norm_histo = new Float64Array(data.length); 
+		let P1 = new Float64Array(data.length); 
+		let P1_sq = new Float64Array(data.length);
+		let P2_sq = new Float64Array(data.length);
+
+		let total = Math.trunc(0);
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			total+=data[ih];
+
+		for (ih = Math.trunc(0); ih < data.length; ih++ )
+			norm_histo[ih] = data[ih]/total;
+
+		P1[0]=norm_histo[0];
+		for (ih = Math.trunc(1); ih < data.length; ih++ )
+			P1[ih]= P1[ih-1] + norm_histo[ih];
+
+		P1_sq[0]=norm_histo[0]*norm_histo[0];
+		for (ih = Math.trunc(1); ih < data.length; ih++ )
+			P1_sq[ih]= P1_sq[ih-1] + norm_histo[ih] * norm_histo[ih];
+
+		P2_sq[data.length - 1] = 0.0;
+		for ( ih = Math.trunc(data.length-2); ih >= 0; ih-- )
+			P2_sq[ih] = P2_sq[ih + 1] + norm_histo[ih + 1] * norm_histo[ih + 1];
+
+		
+		threshold = Math.trunc(-1);
+		max_crit = 4.9e-324;
+		for ( it = Math.trunc(0); it < data.length; it++ ) {
+			crit = -1.0 * (( P1_sq[it] * P2_sq[it] )> 0.0? Math.log( P1_sq[it] * P2_sq[it]):0.0) +  2 * ( ( P1[it] * ( 1.0 - P1[it] ) )>0.0? Math.log(  P1[it] * ( 1.0 - P1[it] ) ): 0.0);
+			if ( crit > max_crit ) {
+				max_crit = crit;
+				threshold = Math.trunc(it);
+			}
+		}
+		return Math.trunc(threshold);
+	};
+
+root.IJT = T; if (typeof module !== 'undefined' && module.exports) module.exports = T;
+})(typeof self !== 'undefined' ? self : global);
+/* ---------------- « Subtract Background » d'ImageJ (rolling ball, BackgroundSubtracter.java, domaine public), traduit ligne à ligne ---------------- */
+(function (root) {
+'use strict';
+var B = {}, fr = Math.fround, FMAX = 3.4028234663852886e38;
+B.ball = function (radius) {
+  var shrink, trim; if (radius <= 10) { shrink = 1; trim = 24; } else if (radius <= 30) { shrink = 2; trim = 24; } else if (radius <= 100) { shrink = 4; trim = 32; } else { shrink = 8; trim = 40; }
+  var sr = radius / shrink; if (sr < 1) sr = 1; var rsq = sr * sr, xtrim = Math.trunc(Math.trunc(trim * sr) / 100), half = Math.round(sr - xtrim), width = 2 * half + 1, data = new Float32Array(width * width);
+  for (var y = 0, p = 0; y < width; y++) for (var x = 0; x < width; x++, p++) { var xv = x - half, yv = y - half, t = rsq - xv * xv - yv * yv; data[p] = t > 0 ? Math.sqrt(t) : 0; }
+  return { data: data, width: width, shrinkFactor: shrink };
+};
+function filter3(px, length, p0, inc) { /* moyenne sur 3 pixels */
+  var v3 = px[p0], v2 = v3, v1;
+  for (var i = 0, p = p0; i < length; i++, p += inc) { v1 = v2; v2 = v3; if (i < length - 1) v3 = px[p + inc]; var mean = fr(fr(fr(v1 + v2) + v3) * fr(0.333333333)); if (!isNaN(mean)) px[p] = mean; }
+}
+B.filter3x3 = function (px, w, h) { for (var y = 0; y < h; y++) filter3(px, w, y * w, 1); for (var x = 0; x < w; x++) filter3(px, h, x, w); };
+B.shrink = function (px, w, h, s) {
+  var sw = Math.trunc((w + s - 1) / s), sh = Math.trunc((h + s - 1) / s), sp = new Float32Array(sw * sh);
+  for (var ys = 0; ys < sh; ys++) for (var xs = 0; xs < sw; xs++) { var min = FMAX; for (var j = 0, y = s * ys; j < s && y < h; j++, y++) for (var k = 0, x = s * xs; k < s && x < w; k++, x++) { var t = px[x + y * w]; if (t < min) min = t; } sp[xs + ys * sw] = min; }
+  return { px: sp, w: sw, h: sh };
+};
+B.rollBall = function (ball, px, width, height) {
+  var zBall = ball.data, bw = ball.width, radius = Math.trunc(bw / 2), cache = new Float32Array(width * bw);
+  for (var y = -radius; y < height + radius; y++) {
+    var nw = (y + radius) % bw, nr = y + radius;
+    if (nr < height) { cache.set(px.subarray(nr * width, nr * width + width), nw * width); for (var x = 0, p = nr * width; x < width; x++, p++) px[p] = -FMAX; }
+    var y0 = y - radius; if (y0 < 0) y0 = 0; var yBall0 = y0 - y + radius, yend = y + radius; if (yend >= height) yend = height - 1;
+    for (x = -radius; x < width + radius; x++) {
+      var z = FMAX, x0 = x - radius; if (x0 < 0) x0 = 0; var xBall0 = x0 - x + radius, xend = x + radius; if (xend >= width) xend = width - 1;
+      for (var yp = y0, yB = yBall0; yp <= yend; yp++, yB++) { var cp = (yp % bw) * width + x0; for (var xp = x0, bp = xBall0 + yB * bw; xp <= xend; xp++, cp++, bp++) { var zr = fr(cache[cp] - zBall[bp]); if (z > zr) z = zr; } }
+      for (yp = y0, yB = yBall0; yp <= yend; yp++, yB++) for (xp = x0, p = xp + yp * width, bp = xBall0 + yB * bw; xp <= xend; xp++, p++, bp++) { var zMin = fr(z + zBall[bp]); if (px[p] < zMin) px[p] = zMin; }
+    }
+  }
+};
+function interp(idx, wts, length, smallLength, s) { for (var i = 0; i < length; i++) { var si = Math.trunc((i - Math.trunc(s / 2)) / s); if (si >= smallLength - 1) si = smallLength - 2; idx[i] = si; var d = fr(fr(fr(i + 0.5) / s) - fr(si + 0.5)); wts[i] = fr(1 - d); } }
+B.enlarge = function (S, px, width, height, s) {
+  var sp = S.px, sw = S.w, xi = new Int32Array(width), xw = new Float32Array(width), yi = new Int32Array(height), yw = new Float32Array(height); interp(xi, xw, width, sw, s); interp(yi, yw, height, S.h, s);
+  var line0 = new Float32Array(width), line1 = new Float32Array(width), x;
+  for (x = 0; x < width; x++) line1[x] = fr(fr(sp[xi[x]] * xw[x]) + fr(sp[xi[x] + 1] * fr(1 - xw[x])));
+  var yl0 = -1;
+  for (var y = 0; y < height; y++) {
+    if (yl0 < yi[y]) { var sw2 = line0; line0 = line1; line1 = sw2; yl0++; var syp = (yi[y] + 1) * sw; for (x = 0; x < width; x++) line1[x] = fr(fr(sp[syp + xi[x]] * xw[x]) + fr(sp[syp + xi[x] + 1] * fr(1 - xw[x]))); }
+    var wt = yw[y]; for (var x2 = 0, p = y * width; x2 < width; x2++, p++) px[p] = fr(fr(line0[x2] * wt) + fr(line1[x2] * fr(1 - wt)));
+  }
+};
+/* fond (Float32) d'une image donnée en valeurs natives ; opt {light, presmooth (vrai par défaut)} */
+B.background = function (values, w, h, radius, opt) {
+  opt = opt || {}; var px = Float32Array.from(values), ball = B.ball(radius), invert = !!opt.light, i;
+  if (invert) for (i = 0; i < px.length; i++) px[i] = -px[i];
+  if (opt.presmooth !== false) B.filter3x3(px, w, h);
+  if (ball.shrinkFactor > 1 && Math.min(w, h) >= 2 * ball.shrinkFactor) { var S = B.shrink(px, w, h, ball.shrinkFactor); B.rollBall(ball, S.px, S.w, S.h); B.enlarge(S, px, w, h, ball.shrinkFactor); } else B.rollBall(ball, px, w, h);
+  if (invert) for (i = 0; i < px.length; i++) px[i] = -px[i];
+  return px;
+};
+/* image moins fond, arrondie et bornée comme ImageJ (maxv = 255 ou 65535) */
+B.subtract = function (values, w, h, radius, maxv, opt) {
+  var bg = B.background(values, w, h, radius, opt), off = fr((opt && opt.light ? maxv : 0) + 0.5), out = new Float32Array(values.length);
+  for (var p = 0; p < bg.length; p++) { var v = fr(fr(values[p] - bg[p]) + off); if (v < 0) v = 0; if (v > maxv) v = maxv; out[p] = Math.trunc(v); }
+  return out;
+};
+root.IJB = B; if (typeof module !== 'undefined' && module.exports) module.exports = B;
+})(typeof self !== 'undefined' ? self : global);
+/* ---------------- « Watershed » binaire d'ImageJ (EDM.java + MaximumFinder.java, domaine public), traduit ligne à ligne ---------------- */
+(function (root) {
+'use strict';
+var W = {}, fr = Math.fround, FMAX = 3.4028234663852886e38, NO_POINT = -1, SQRT2 = fr(1.4142135624);
+var MAXIMUM = 1, LISTED = 2, PROCESSED = 4, MAX_AREA = 8, EQUAL = 16, MAX_POINT = 32, ELIMINATED = 64;
+var DX = [0, 1, 1, 1, 0, -1, -1, -1], DY = [-1, -1, 0, 1, 1, 1, 0, -1];
+/* carte de distance euclidienne exacte d'ImageJ ; mask : non nul = objet */
+function minDist2(points, pPrev, pDiag, x, y, distSqr) {
+  var p0 = points[x], nearest = p0, x1, y1, d;
+  if (p0 !== NO_POINT) { x1 = p0 & 0xffff; y1 = (p0 >> 16) & 0xffff; d = (x - x1) * (x - x1) + (y - y1) * (y - y1); if (d < distSqr) distSqr = d; }
+  if (pDiag !== p0 && pDiag !== NO_POINT) { x1 = pDiag & 0xffff; y1 = (pDiag >> 16) & 0xffff; d = (x - x1) * (x - x1) + (y - y1) * (y - y1); if (d < distSqr) { nearest = pDiag; distSqr = d; } }
+  if (pPrev !== pDiag && pPrev !== NO_POINT) { x1 = pPrev & 0xffff; y1 = (pPrev >> 16) & 0xffff; d = (x - x1) * (x - x1) + (y - y1) * (y - y1); if (d < distSqr) { nearest = pPrev; distSqr = d; } }
+  points[x] = nearest; return distSqr;
+}
+function edmLine(b, f, bufs, width, offset, y) {
+  var points = bufs[0], pPrev = NO_POINT, pDiag = NO_POINT, pNext, x, d2;
+  for (x = 0; x < width; x++, offset++) { pNext = points[x]; if (!b[offset]) points[x] = x | y << 16; else { d2 = minDist2(points, pPrev, pDiag, x, y, 2147483647); if (f[offset] > d2) f[offset] = d2; } pPrev = points[x]; pDiag = pNext; }
+  offset--; points = bufs[1]; pPrev = NO_POINT; pDiag = NO_POINT;
+  for (x = width - 1; x >= 0; x--, offset--) { pNext = points[x]; if (!b[offset]) points[x] = x | y << 16; else { d2 = minDist2(points, pPrev, pDiag, x, y, 2147483647); if (f[offset] > d2) f[offset] = d2; } pPrev = points[x]; pDiag = pNext; }
+}
+W.edm = function (mask, width, height) {
+  var n = width * height, f = new Float32Array(n), bufs = [new Int32Array(width), new Int32Array(width)], i, y;
+  for (i = 0; i < n; i++) if (mask[i]) f[i] = FMAX;
+  bufs[0].fill(NO_POINT); bufs[1].fill(NO_POINT); for (y = 0; y < height; y++) edmLine(mask, f, bufs, width, y * width, y);
+  bufs[0].fill(NO_POINT); bufs[1].fill(NO_POINT); for (y = height - 1; y >= 0; y--) edmLine(mask, f, bufs, width, y * width, y);
+  for (i = 0; i < n; i++) f[i] = Math.sqrt(f[i]);
+  return f;
+};
+/* recherche des maxima et segmentation (findMaxima, sortie SEGMENTED, isEDM = vrai, tolérance 0,5) */
+W.segment = function (edm, width, height, tolerance) {
+  tolerance = tolerance == null ? 0.5 : tolerance;
+  var n = width * height, dirOffset = [-width, -width + 1, 1, width + 1, width, width - 1, -1, -width - 1], xmaxI = width - 1, ymaxI = height - 1;
+  var shift = 0, mult = 1; do { shift++; mult *= 2; } while (mult < width); var XM = mult - 1, YM = ~XM, SH = shift;
+  function isWithin(x, y, d) { switch (d) { case 0: return y > 0; case 1: return x < xmaxI && y > 0; case 2: return x < xmaxI; case 3: return x < xmaxI && y < ymaxI; case 4: return y < ymaxI; case 5: return x > 0 && y < ymaxI; case 6: return x > 0; case 7: return x > 0 && y > 0; } return false; }
+  function trueH(x, y) {
+    var offset = x + y * width, v = edm[offset];
+    if (x === 0 || y === 0 || x === xmaxI || y === ymaxI || v === 0) return v;
+    var tH = fr(v + fr(0.5 * SQRT2)), ridge = false;
+    for (var d = 0; d < 4; d++) { var d2 = (d + 4) % 8, v1 = edm[offset + dirOffset[d]], v2 = edm[offset + dirOffset[d2]], hh; if (v >= v1 && v >= v2) { ridge = true; hh = fr(fr(v1 + v2) / 2); } else hh = Math.min(v1, v2); hh = fr(hh + (d % 2 === 0 ? 1 : SQRT2)); if (tH > hh) tH = hh; }
+    if (!ridge) tH = v; return tH;
+  }
+  var types = new Uint8Array(n), gMin = FMAX, gMax = -FMAX, i, x, y, d;
+  for (i = 0; i < n; i++) { var vv = edm[i]; if (gMin > vv) gMin = vv; if (gMax < vv) gMax = vv; }
+  var maxPoints = [];
+  if (gMax > gMin) { /* getSortedMaxPoints */
+    for (y = 0; y < height; y++) for (x = 0, i = y * width; x < width; x++, i++) {
+      var v = edm[i], vTrue = trueH(x, y); if (v === gMin) continue;
+      var isMax = true, isInner = (y !== 0 && y !== ymaxI) && (x !== 0 && x !== xmaxI);
+      for (d = 0; d < 8; d++) if (isInner || isWithin(x, y, d)) { var vN = edm[i + dirOffset[d]], vNT = trueH(x + DX[d], y + DY[d]); if (vN > v && vNT > vTrue) { isMax = false; break; } }
+      if (isMax) types[i] = MAXIMUM;
+    }
+    var vFactor = fr(2e9 / fr(gMax - gMin));
+    for (y = 0; y < height; y++) for (x = 0, i = y * width; x < width; x++, i++) if (types[i] === MAXIMUM) maxPoints.push({ v: Math.trunc(fr(fr(trueH(x, y) - gMin) * vFactor)), off: i });
+    maxPoints.sort(function (a, b) { return a.v - b.v || a.off - b.off; });
+  }
+  var maxSortingError = fr(fr(1.1) * fr(SQRT2 / 2)), nMax = maxPoints.length, pList = new Int32Array(n), ftol = fr(tolerance);
+  /* analyseAndMarkMaxima */
+  for (var iMax = nMax - 1; iMax >= 0; iMax--) {
+    var offset0 = maxPoints[iMax].off; if (types[offset0] & PROCESSED) continue;
+    var x0 = offset0 % width, y0 = Math.trunc(offset0 / width), v0 = trueH(x0, y0), sortingError;
+    do {
+      pList[0] = offset0; types[offset0] |= (EQUAL | LISTED); var listLen = 1, listI = 0; sortingError = false; var maxPossible = true, xEqual = x0, yEqual = y0, nEqual = 1;
+      do {
+        var offset = pList[listI]; x = offset % width; y = Math.trunc(offset / width); isInner = (y !== 0 && y !== ymaxI) && (x !== 0 && x !== xmaxI);
+        for (d = 0; d < 8; d++) {
+          var offset2 = offset + dirOffset[d];
+          if ((isInner || isWithin(x, y, d)) && (types[offset2] & LISTED) === 0) {
+            if (edm[offset2] <= 0) continue;
+            if (types[offset2] & PROCESSED) { maxPossible = false; break; }
+            var x2 = x + DX[d], y2 = y + DY[d], v2 = trueH(x2, y2);
+            if (v2 > fr(v0 + maxSortingError)) { maxPossible = false; break; }
+            else if (v2 >= fr(v0 - ftol)) {
+              if (v2 > v0) { sortingError = true; offset0 = offset2; v0 = v2; x0 = x2; y0 = y2; }
+              pList[listLen] = offset2; listLen++; types[offset2] |= LISTED;
+              if (v2 === v0) { types[offset2] |= EQUAL; xEqual += x2; yEqual += y2; nEqual++; }
+            }
+          }
+        }
+        listI++;
+      } while (listI < listLen);
+      if (sortingError) { for (listI = 0; listI < listLen; listI++) types[pList[listI]] = 0; }
+      else {
+        var resetMask = ~(maxPossible ? LISTED : (LISTED | EQUAL)); xEqual /= nEqual; yEqual /= nEqual; var minD2 = 1e20, nearestI = 0;
+        for (listI = 0; listI < listLen; listI++) {
+          offset = pList[listI]; x = offset % width; y = Math.trunc(offset / width); types[offset] &= resetMask; types[offset] |= PROCESSED;
+          if (maxPossible) { types[offset] |= MAX_AREA; if (types[offset] & EQUAL) { var dd = (xEqual - x) * (xEqual - x) + (yEqual - y) * (yEqual - y); if (dd < minD2) { minD2 = dd; nearestI = listI; } } }
+        }
+        if (maxPossible) types[pList[nearestI]] |= MAX_POINT;
+      }
+    } while (sortingError);
+  }
+  if (nMax === 0) types.fill(PROCESSED | MAX_AREA);
+  /* make8bit (isEDM : seuil 0,5, valeur minimale 1) */
+  var threshold = 0.5, minValue = 1, off8 = minValue - (gMax - minValue) * (1 / 253 / 2 - 1e-6), factor = 253 / (gMax - minValue); if (factor > 1) factor = 1;
+  var pixels = new Uint8Array(n);
+  for (i = 0; i < n; i++) { var raw = edm[i]; if (raw < threshold) pixels[i] = 0; else if (types[i] & MAX_AREA) pixels[i] = 255; else { var q = 1 + Math.round((raw - off8) * factor); pixels[i] = q < 1 ? 1 : q <= 254 ? q : 254; } }
+  /* cleanupMaxima */
+  for (iMax = nMax - 1; iMax >= 0; iMax--) {
+    offset0 = maxPoints[iMax].off; if (types[offset0] & (MAX_AREA | ELIMINATED)) continue;
+    var level = pixels[offset0], loLevel = level + 1; pList[0] = offset0; types[offset0] |= LISTED; listLen = 1; var lastLen = 1; listI = 0; var saddleFound = false;
+    while (!saddleFound && loLevel > 0) {
+      loLevel--; lastLen = listLen; listI = 0;
+      do {
+        offset = pList[listI]; x = offset % width; y = Math.trunc(offset / width); isInner = (y !== 0 && y !== ymaxI) && (x !== 0 && x !== xmaxI);
+        for (d = 0; d < 8; d++) {
+          offset2 = offset + dirOffset[d];
+          if ((isInner || isWithin(x, y, d)) && (types[offset2] & LISTED) === 0) {
+            if ((types[offset2] & MAX_AREA) !== 0 || (((types[offset2] & ELIMINATED) !== 0) && pixels[offset2] >= loLevel)) { saddleFound = true; break; }
+            else if (pixels[offset2] >= loLevel && (types[offset2] & ELIMINATED) === 0) { pList[listLen] = offset2; listLen++; types[offset2] |= LISTED; }
+          }
+        }
+        if (saddleFound) break; listI++;
+      } while (listI < listLen);
+    }
+    for (listI = 0; listI < listLen; listI++) types[pList[listI]] &= ~LISTED;
+    for (listI = 0; listI < lastLen; listI++) { offset = pList[listI]; pixels[offset] = loLevel; types[offset] |= ELIMINATED; }
+  }
+  /* watershedSegment */
+  var histogram = new Int32Array(256); for (i = 0; i < n; i++) histogram[pixels[i]]++;
+  var arraySize = n - histogram[0] - histogram[255], coordinates = new Int32Array(Math.max(1, arraySize)), highest = 0, maxBin = 0, levelStart = new Int32Array(256), o = 0, v8;
+  for (v8 = 1; v8 < 255; v8++) { levelStart[v8] = o; o += histogram[v8]; if (histogram[v8] > 0) highest = v8; if (histogram[v8] > maxBin) maxBin = histogram[v8]; }
+  var levelOffset = new Int32Array(highest + 1);
+  for (y = 0, i = 0; y < height; y++) for (x = 0; x < width; x++, i++) { v8 = pixels[i]; if (v8 > 0 && v8 < 255) { coordinates[levelStart[v8] + levelOffset[v8]] = x | y << SH; levelOffset[v8]++; } }
+  var setPointList = new Int32Array(Math.max(1, Math.min(maxBin, Math.trunc((n + 2) / 3)))), table = new Int32Array(256), isSet = new Uint8Array(8), item, k, mk;
+  for (item = 0; item < 256; item++) { /* makeFateTable */
+    for (k = 0, mk = 1; k < 8; k++) { isSet[k] = (item & mk) === mk ? 1 : 0; mk *= 2; }
+    for (k = 0, mk = 1; k < 8; k++) { if (isSet[(k + 4) % 8]) table[item] |= mk; mk *= 2; }
+    for (k = 0; k < 8; k += 2) if (isSet[k]) { isSet[(k + 1) % 8] = 1; isSet[(k + 7) % 8] = 1; }
+    var transitions = 0; for (k = 0; k < 8; k++) if (isSet[k] !== isSet[(k + 1) % 8]) transitions++;
+    if (transitions >= 4) table[item] = 0;
+  }
+  function processLevel(pass, lStart, nPts) {
+    var nChanged = 0, nUnchanged = 0;
+    for (var ii = 0, p = lStart; ii < nPts; ii++, p++) {
+      var xy = coordinates[p], px = xy & XM, py = (xy & YM) >> SH, of = px + py * width, index = 0;
+      if (py > 0 && pixels[of - width] === 255) index ^= 1;
+      if (px < xmaxI && py > 0 && pixels[of - width + 1] === 255) index ^= 2;
+      if (px < xmaxI && pixels[of + 1] === 255) index ^= 4;
+      if (px < xmaxI && py < ymaxI && pixels[of + width + 1] === 255) index ^= 8;
+      if (py < ymaxI && pixels[of + width] === 255) index ^= 16;
+      if (px > 0 && py < ymaxI && pixels[of + width - 1] === 255) index ^= 32;
+      if (px > 0 && pixels[of - 1] === 255) index ^= 64;
+      if (px > 0 && py > 0 && pixels[of - width - 1] === 255) index ^= 128;
+      var m = 1 << pass; if ((table[index] & m) === m) setPointList[nChanged++] = of; else coordinates[lStart + (nUnchanged++)] = xy;
+    }
+    for (ii = 0; ii < nChanged; ii++) pixels[setPointList[ii]] = 255;
+    return nChanged;
+  }
+  var seq = [7, 3, 1, 5, 0, 4, 2, 6];
+  for (level = highest; level >= 1; level--) {
+    var remaining = histogram[level], idle = 0;
+    while (remaining > 0 && idle < 8) { var dIndex = 0; do { var nn = processLevel(seq[dIndex % 8], levelStart[level], remaining); remaining -= nn; if (nn > 0) idle = 0; dIndex++; } while (remaining > 0 && idle++ < 8); }
+    if (remaining > 0 && level > 1) {
+      var nextLevel = level; do nextLevel--; while (nextLevel > 1 && histogram[nextLevel] === 0);
+      if (nextLevel > 0) {
+        var newEnd = levelStart[nextLevel] + histogram[nextLevel];
+        for (var i2 = 0, p2 = levelStart[level]; i2 < remaining; i2++, p2++) {
+          var xy2 = coordinates[p2], qx = xy2 & XM, qy = (xy2 & YM) >> SH, pOff = qx + qy * width, addToNext = false;
+          if (qx === 0 || qy === 0 || qx === width - 1 || qy === height - 1) addToNext = true;
+          else for (d = 0; d < 8; d++) if (isWithin(qx, qy, d) && pixels[pOff + dirOffset[d]] === 0) { addToNext = true; break; }
+          if (addToNext) coordinates[newEnd++] = xy2;
+        }
+        histogram[nextLevel] = newEnd - levelStart[nextLevel];
+      }
+    }
+  }
+  /* watershedPostProcess */
+  for (i = 0; i < n; i++) if (pixels[i] < 255) pixels[i] = 0;
+  return pixels;
+};
+/* masque (0/1) -> masque séparé (0/1), identique à Process > Binary > Watershed */
+W.watershed = function (mask, width, height) {
+  var seg = W.segment(W.edm(mask, width, height), width, height, 0.5), out = new Uint8Array(mask.length);
+  for (var i = 0; i < out.length; i++) out[i] = mask[i] && seg[i] ? 1 : 0;
+  return out;
+};
+root.IJW = W; if (typeof module !== 'undefined' && module.exports) module.exports = W;
+})(typeof self !== 'undefined' ? self : global);
+/* ---------------- « Analyze Particles » d'ImageJ (ParticleAnalyzer, Wand, PolygonRoi, EllipseFitter, Roi.getFeretValues ; domaine public) ---------------- */
+(function (root) {
+'use strict';
+var P = {};
+/* contour extérieur 8-connexe, comme Wand.traceEdge ; inside(x, y) -> booléen ; départ : premier pixel extérieur à droite du pixel de départ */
+P.trace = function (inside, startX, startY) {
+  var xs = [], ys = [], startDirection, x, y, direction;
+  if (inside(startX, startY)) startDirection = 1; else { startDirection = 3; startY++; }
+  x = startX; y = startY; direction = startDirection;
+  var ins = function (px, py, d) { switch (d & 3) { case 0: return inside(px, py); case 1: return inside(px, py - 1); case 2: return inside(px - 1, py - 1); default: return inside(px - 1, py); } };
+  do {
+    var nd = direction + 1; do { if (ins(x, y, nd)) break; nd--; } while (nd >= direction);
+    if (nd !== direction) { xs.push(x); ys.push(y); }
+    switch (nd & 3) { case 0: x++; break; case 1: y--; break; case 2: x--; break; default: y++; }
+    direction = nd;
+  } while (x !== startX || y !== startY || (direction & 3) !== startDirection);
+  if (xs[0] !== x) { xs.push(x); ys.push(y); }
+  return { x: xs, y: ys };
+};
+P.tracedPerimeter = function (xp, yp) {
+  var n = xp.length; if (n < 4) return 0; var sumdx = 0, sumdy = 0, nCorners = 0, dx1 = xp[0] - xp[n - 1], dy1 = yp[0] - yp[n - 1], side1 = Math.abs(dx1) + Math.abs(dy1), corner = false;
+  for (var i = 0; i < n; i++) { var ni = i + 1 === n ? 0 : i + 1, dx2 = xp[ni] - xp[i], dy2 = yp[ni] - yp[i]; sumdx += Math.abs(dx1); sumdy += Math.abs(dy1); var side2 = Math.abs(dx2) + Math.abs(dy2); if (side1 > 1 || !corner) { corner = true; nCorners++; } else corner = false; dx1 = dx2; dy1 = dy2; side1 = side2; }
+  return sumdx + sumdy - (nCorners * (2 - Math.sqrt(2)));
+};
+/* EllipseFitter.getEllipseParam ; mask : Uint8Array (width*height) du rectangle englobant, ou null */
+P.ellipse = function (mask, width, height) {
+  var sqrtPi = 1.772453851, HALFPI = 1.5707963267949, major, minor, angle, theta, tmp;
+  if (!mask) { major = (width * 2) / sqrtPi; minor = (height * 2) / sqrtPi; angle = 0; if (major < minor) { tmp = major; major = minor; minor = tmp; angle = 90; } return { major: major, minor: minor, angle: angle }; }
+  var xsum = 0, ysum = 0, x2sum = 0, y2sum = 0, xysum = 0, bitCount = 0;
+  for (var y = 0; y < height; y++) { var bl = 0, xl = 0, off = y * width; for (var x = 0; x < width; x++) if (mask[off + x]) { bl++; xl += x; x2sum += x * x; } xsum += xl; ysum += bl * y; xysum += xl * y; y2sum += y * y * bl; bitCount += bl; }
+  x2sum += 0.08333333 * bitCount; y2sum += 0.08333333 * bitCount;
+  var n = bitCount, x1 = xsum / n, y1 = ysum / n, x2 = x2sum / n, y2 = y2sum / n, xy = xysum / n, u20 = x2 - x1 * x1, u02 = y2 - y1 * y1, u11 = xy - x1 * y1;
+  var m4 = 4 * Math.abs(u02 * u20 - u11 * u11); if (m4 < 0.000001) m4 = 0.000001; var a11 = u02 / m4, a12 = u11 / m4, a22 = u20 / m4;
+  tmp = a11 - a22; if (tmp === 0) tmp = 0.000001; theta = 0.5 * Math.atan(2 * a12 / tmp); if (theta < 0) theta += HALFPI;
+  if (a12 > 0) theta += HALFPI; else if (a12 === 0) { if (a22 > a11) { theta = 0; tmp = a22; a22 = a11; a11 = tmp; } else if (a11 !== a22) theta = HALFPI; }
+  tmp = Math.sin(theta); if (tmp === 0) tmp = 0.000001; var z = a12 * Math.cos(theta) / tmp;
+  major = Math.sqrt(1 / Math.abs(a22 + z)); minor = Math.sqrt(1 / Math.abs(a11 - z)); var scale = Math.sqrt(bitCount / (Math.PI * major * minor)); major = major * scale * 2; minor = minor * scale * 2;
+  angle = 180 * theta / Math.PI; if (angle === 180) angle = 0; if (major < minor) { tmp = major; major = minor; minor = tmp; }
+  return { major: major, minor: minor, angle: angle };
+};
+P.hull = function (xs, ys) { /* enveloppe convexe (chaîne monotone) */
+  var pts = xs.map(function (x, i) { return [x, ys[i]]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }), cr = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }, lo = [], up = [], i;
+  for (i = 0; i < pts.length; i++) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], pts[i]) <= 0) lo.pop(); lo.push(pts[i]); }
+  for (i = pts.length - 1; i >= 0; i--) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], pts[i]) <= 0) up.pop(); up.push(pts[i]); }
+  lo.pop(); up.pop(); return lo.concat(up);
+};
+P.polyArea = function (h) { var a = 0; for (var i = 0; i < h.length; i++) { var j = (i + 1) % h.length; a += h[i][0] * h[j][1] - h[j][0] * h[i][1]; } return Math.abs(a / 2); };
+P.feret = function (h) {
+  var d2 = 0, i, j; for (i = 0; i < h.length; i++) for (j = i + 1; j < h.length; j++) { var dx = h[i][0] - h[j][0], dy = h[i][1] - h[j][1], q = dx * dx + dy * dy; if (q > d2) d2 = q; }
+  var minF = Number.MAX_VALUE, x0 = h[h.length - 1][0], y0 = h[h.length - 1][1];
+  for (i = 0; i < h.length; i++) { var xp = x0, yp = y0; x0 = h[i][0]; y0 = h[i][1]; var xn = y0 - yp, yn = xp - x0, nf = 1 / Math.sqrt(xn * xn + yn * yn); xn *= nf; yn *= nf; var mx = 0; for (j = 0; j < h.length; j++) { var dist = Math.abs((h[j][0] - x0) * xn + (h[j][1] - y0) * yn); if (dist > mx) mx = dist; } if (mx < minF) minF = mx; }
+  return { feret: Math.sqrt(d2), minFeret: minF };
+};
+/* mask : 0/1 ; meas : valeurs à mesurer (facultatif) ; opt {minArea, maxArea (px), excludeEdges, minCirc, maxCirc} ; mêmes objets, même ordre et mêmes mesures qu'ImageJ */
+P.analyze = function (mask, meas, w, h, opt) {
+  opt = opt || {}; var n = w * h, labels = new Int32Array(n), rows = [], stack = new Int32Array(n), id = 0, raw = 0, minA = opt.minArea || 0, maxA = opt.maxArea > 0 ? opt.maxArea : Infinity, minC = opt.minCirc || 0, maxC = opt.maxCirc == null ? 1 : opt.maxCirc;
+  var tmp = new Int32Array(n);
+  for (var sy = 0; sy < h; sy++) for (var sx = 0; sx < w; sx++) {
+    var s0 = sy * w + sx; if (!mask[s0] || tmp[s0]) continue; raw++;
+    var sp = 0, cnt = 0, minx = sx, maxx = sx, miny = sy, maxy = sy, sumx = 0, sumy = 0, sumv = 0, list = []; stack[sp++] = s0; tmp[s0] = raw;
+    while (sp) { var p = stack[--sp], px = p % w, py = (p / w) | 0; list.push(p); cnt++; sumx += px; sumy += py; if (meas) sumv += meas[p]; if (px < minx) minx = px; if (px > maxx) maxx = px; if (py < miny) miny = py; if (py > maxy) maxy = py;
+      for (var dy = -1; dy <= 1; dy++) { var yy = py + dy; if (yy < 0 || yy >= h) continue; for (var dx = -1; dx <= 1; dx++) { var xx = px + dx; if (xx < 0 || xx >= w) continue; var q = yy * w + xx; if (mask[q] && !tmp[q]) { tmp[q] = raw; stack[sp++] = q; } } } }
+    var include = true; if (opt.excludeEdges && (minx === 0 || miny === 0 || maxx === w - 1 || maxy === h - 1)) include = false;
+    var cur = raw, inside = function (x, y) { return x >= 0 && y >= 0 && x < w && y < h && tmp[y * w + x] === cur; }, ex = sx; do { ex++; } while (inside(ex, sy));
+    var poly = P.trace(inside, ex, sy), perim = P.tracedPerimeter(poly.x, poly.y), circ = perim === 0 ? 0 : 4 * Math.PI * (cnt / (perim * perim));
+    if (minC > 0 || maxC !== 1) { var c2 = circ; if (c2 > 1 && maxC <= 1) c2 = 1; if (c2 < minC || c2 > maxC) include = false; }
+    if (!(cnt >= minA && cnt <= maxA && include)) continue;
+    id++; var bw = maxx - minx + 1, bh = maxy - miny + 1, em = null;
+    if (bw > 1 && bh > 1) { em = new Uint8Array(bw * bh); for (var k = 0; k < list.length; k++) { var pp = list[k]; em[((pp / w | 0) - miny) * bw + (pp % w) - minx] = 1; } }
+    var el = P.ellipse(em, bw, bh), hull = P.hull(poly.x, poly.y), hullA = P.polyArea(hull), fe = P.feret(hull), mean = meas ? sumv / cnt : 0;
+    for (k = 0; k < list.length; k++) labels[list[k]] = id;
+    if (circ > 1) circ = 1;
+    rows.push({ id: id, x: sumx / cnt + 0.5, y: sumy / cnt + 0.5, area: cnt, perim: perim, circ: circ, major: el.major, minor: el.minor, ar: el.major / el.minor, round: 4 * cnt / (Math.PI * el.major * el.major), angle: el.angle, solidity: cnt / hullA, feret: fe.feret, minFeret: fe.minFeret, mean: mean, rawInt: sumv, ed: 2 * Math.sqrt(cnt / Math.PI), ecc: Math.sqrt(Math.max(0, 1 - Math.pow(el.minor / el.major, 2))), bx: minx, by: miny, bw: bw, bh: bh, xs: sx, ys: sy, poly: poly });
+  }
+  return { rows: rows, labels: labels };
+};
+root.IJP = P; if (typeof module !== 'undefined' && module.exports) module.exports = P;
+})(typeof self !== 'undefined' ? self : global);
+/* conversion 8 bits d'ImageJ : (int)((v-min)*256/(max-min+1)+0.5) pour les entiers, (r+g+b)/3 pour la couleur */
+(function (root) {
+  root.IJ8 = {
+    fromRaw: function (raw) { var n = raw.length, mn = Infinity, mx = -Infinity, i, v, o = new Float32Array(n); for (i = 0; i < n; i++) { v = raw[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      var isF = raw instanceof Float32Array || raw instanceof Float64Array, sc = isF ? 256 / (mx - mn || 1) : 256 / (mx - mn + 1);
+      for (i = 0; i < n; i++) { v = raw[i] - mn; if (v < 0) v = 0; v = Math.trunc(v * sc + 0.5); o[i] = v > 255 ? 255 : v; } return o; },
+    fromRGBA: function (rgba, n, ch) { var o = new Float32Array(n), i, k = ch === 'r' ? 0 : ch === 'g' ? 1 : ch === 'b' ? 2 : -1; if (k >= 0) for (i = 0; i < n; i++) o[i] = rgba[i * 4 + k]; else for (i = 0; i < n; i++) o[i] = Math.trunc((rgba[i * 4] + rgba[i * 4 + 1] + rgba[i * 4 + 2]) / 3); return o; },
+    ints: function (g) { var o = new Float32Array(g.length), v; for (var i = 0; i < g.length; i++) { v = Math.round(g[i]); o[i] = v < 0 ? 0 : v > 255 ? 255 : v; } return o; }
+  };
+})(typeof self !== 'undefined' ? self : global);
+
 </script>
 <script>
 window.LX_PYSRC = "# LUMEN, moteur Python (scikit-image / SciPy). Même pipeline que le moteur JS, algorithmes de référence.\nimport json\nimport numpy as np\nfrom scipy import ndimage as ndi\nfrom skimage import filters, measure, morphology, segmentation, feature, restoration\n\ntry:\n    from pyodide.ffi import to_js\nexcept ImportError:  # exécution en Python natif (tests)\n    def to_js(x, **kw):\n        return x\n\n\ndef _channel(rgba, raw, h, w, maxv, ch, minv=0.0):\n    if raw is not None:\n        return ((raw.reshape(h, w).astype(np.float32) - np.float32(minv)) * np.float32(255.0 / max(maxv - minv, 1e-30))).astype(np.float32)\n    a = rgba.reshape(h, w, 4).astype(np.float32)\n    if ch == 'r':\n        return a[..., 0].copy()\n    if ch == 'g':\n        return a[..., 1].copy()\n    if ch == 'b':\n        return a[..., 2].copy()\n    return (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]).astype(np.float32)\n\n\ndef _rolling_ball(g, radius):\n    # même principe qu'ImageJ : on réduit l'image pour garder un calcul rapide\n    shrink = max(1, int(radius // 10))\n    if shrink > 1:\n        hh, ww = (g.shape[0] // shrink) * shrink, (g.shape[1] // shrink) * shrink\n        small = g[:hh, :ww].reshape(hh // shrink, shrink, ww // shrink, shrink).mean(axis=(1, 3))\n    else:\n        small = g\n    bg = restoration.rolling_ball(small, radius=max(2, radius / shrink))\n    if shrink > 1:\n        bg = ndi.zoom(bg, (g.shape[0] / bg.shape[0], g.shape[1] / bg.shape[1]), order=1)\n    return bg[:g.shape[0], :g.shape[1]]\n\n\ndef _hist256(g):\n    b = np.clip(np.floor(g), 0, 255).astype(np.intp)\n    return np.bincount(b.ravel(), minlength=256)[:256]\n\n\ndef run_core(rgba, raw, w, h, maxv, steps, minv=0.0):\n    gray = _channel(rgba, raw, h, w, maxv, 'gray', minv)\n    meas = gray\n    mask = None\n    labels = None\n    hist = None\n    thr = None\n    rows = []\n    info = {}\n    warn = []\n    particles = False\n\n    for i, st in enumerate(steps):\n        if st.get('on') is False:\n            continue\n        op = st['op']\n\n        def need():\n            if mask is None:\n                warn.append('Étape %d : seuillage requis avant' % (i + 1))\n                info[i] = 'ignoré'\n                return False\n            return True\n\n        if op == 'channel':\n            gray = _channel(rgba, raw, h, w, maxv, st.get('ch', 'gray'), minv)\n            meas = gray\n            mask = None\n        elif op == 'background':\n            r = float(st.get('radius', 40))\n            if st.get('method') == 'rolling':\n                bg = _rolling_ball(gray, r)\n                gray = np.clip(gray - bg, 0, 255).astype(np.float32)\n            else:\n                bg = filters.gaussian(gray, sigma=r, preserve_range=True)\n                gray = np.clip(gray - bg + bg.mean(), 0, 255).astype(np.float32)\n            mask = None\n        elif op == 'blur':\n            gray = filters.gaussian(gray, sigma=float(st.get('sigma', 1)), preserve_range=True).astype(np.float32)\n            mask = None\n        elif op == 'bc':\n            gray = np.clip((gray - 128.0) * float(st.get('c', 1)) + 128.0 + float(st.get('b', 0)), 0, 255).astype(np.float32)\n            mask = None\n        elif op == 'invert':\n            gray = (255.0 - gray).astype(np.float32)\n            mask = None\n        elif op == 'pycode':\n            ns = {'np': np, 'ndi': ndi, 'filters': filters, 'measure': measure, 'morphology': morphology,\n                  'segmentation': segmentation, 'feature': feature, 'restoration': restoration}\n            try:\n                exec(st.get('code', ''), ns)\n                fn = ns.get('process')\n                if fn is None:\n                    raise ValueError('définissez process(gray, mask)')\n                out = fn(gray.copy(), None if mask is None else mask.copy())\n                outs = out if isinstance(out, tuple) else (out,)\n                new_gray, new_mask = None, None\n                for o in outs:\n                    if o is None:\n                        continue\n                    o = np.asarray(o)\n                    if o.shape != gray.shape:\n                        raise ValueError('forme %s au lieu de %s' % (o.shape, gray.shape))\n                    if o.dtype == bool:\n                        new_mask = o\n                    else:\n                        new_gray = np.clip(o, 0, 255).astype(np.float32)\n                if new_gray is not None:\n                    gray = new_gray\n                    mask = None\n                if new_mask is not None:\n                    mask = new_mask\n                info[i] = 'code Python exécuté'\n            except Exception as e:  # erreur utilisateur : on la remonte sans planter le pipeline\n                warn.append('Étape %d (Python) : %s' % (i + 1, e))\n                info[i] = 'erreur : %s' % e\n        elif op == 'threshold':\n            hist = _hist256(gray)\n            method = st.get('method', 'otsu')\n            objects = st.get('objects', 'bright')\n            ref = float(filters.threshold_otsu(gray))\n            text = ''\n            if method == 'manual':\n                t = float(st.get('value', 128)) + 1.0 - 1e-6\n            elif method == 'li':\n                t = float(filters.threshold_li(gray))\n            elif method == 'triangle':\n                t = float(filters.threshold_triangle(gray))\n            elif method == 'yen':\n                t = float(filters.threshold_yen(gray))\n            elif method == 'isodata':\n                t = float(filters.threshold_isodata(gray))\n            elif method in ('adaptive', 'sauvola'):\n                t = None\n            else:\n                t = ref\n            if t is None:\n                rad = int(max(3, st.get('radius', 25)))\n                if method == 'sauvola':\n                    loc = filters.threshold_sauvola(gray, window_size=rad | 1)\n                    mask = (gray > loc) if objects == 'bright' else (gray \u003c= loc)\n                else:\n                    loc = filters.gaussian(gray, sigma=rad, preserve_range=True)\n                    off = float(st.get('offset', 5))\n                    mask = (gray > loc + off) if objects == 'bright' else (gray \u003c loc - off)\n                thr = {'t': None, 'otsu': int(round(ref)), 'objects': objects}\n                text = 'local'\n            else:\n                mask = (gray > t) if objects == 'bright' else (gray \u003c= t)\n                thr = {'t': int(round(t)), 'otsu': int(round(ref)), 'objects': objects}\n                text = 'T = %d (%.1f %%)' % (round(t), 100.0 * mask.mean())\n            info[i] = text\n        elif op == 'morph':\n            if need():\n                s = ndi.generate_binary_structure(2, 2)\n                n = int(st.get('n', 1))\n                mode = st.get('mode', 'open')\n                if mode == 'erode':\n                    mask = ndi.binary_erosion(mask, s, iterations=n, border_value=1)\n                elif mode == 'dilate':\n                    mask = ndi.binary_dilation(mask, s, iterations=n)\n                elif mode == 'close':\n                    mask = ndi.binary_closing(mask, s, iterations=n)\n                else:\n                    mask = ndi.binary_opening(mask, s, iterations=n)\n        elif op == 'stardist':\n            # Hors navigateur (script exporté) : bibliothèque StarDist officielle, même modèle pré-entraîné.\n            try:\n                from stardist.models import StarDist2D\n                from csbdeep.utils import normalize as _sdnorm\n            except ImportError:\n                warn.append('Étape %d : installez stardist et tensorflow (pip install stardist tensorflow)' % (i + 1))\n                info[i] = 'ignoré'\n                continue\n            he = st.get('kind') == 'he'\n            _m = StarDist2D.from_pretrained('2D_versatile_he' if he else '2D_versatile_fluo')\n            _x = _sdnorm(np.asarray(rgba).reshape(h, w, 4)[..., :3].astype(np.float32), 1, 99.8, axis=(0, 1, 2)) if he else _sdnorm(gray, 1, 99.8)\n            _kw = {'nms_thresh': float(st.get('nms', 0.3))}\n            if float(st.get('prob', 0)) > 0:\n                _kw['prob_thresh'] = float(st['prob'])\n            _lab, _ = _m.predict_instances(_x, **_kw)\n            from skimage.segmentation import find_boundaries\n            mask = (_lab > 0) & ~find_boundaries(_lab, mode='inner', connectivity=2)\n            info[i] = '%d noyaux détectés' % int(_lab.max())\n        elif op == 'fill':\n            if need():\n                mask = ndi.binary_fill_holes(mask)\n        elif op == 'watershed':\n            if need():\n                dist = ndi.distance_transform_edt(mask)\n                sm = filters.gaussian(dist, sigma=1, preserve_range=True)\n                sm[~mask] = 0\n                lab0 = measure.label(mask, connectivity=2)\n                sep = int(st.get('sep', 4))\n                tol = float(st.get('tol', 1))\n                pk = feature.peak_local_max(sm, min_distance=sep, threshold_abs=1.5, labels=lab0, exclude_border=False)\n                if tol > 0 and len(pk):\n                    hm = morphology.h_maxima(sm, tol) > 0\n                    pk = np.array([p for p in pk if hm[p[0], p[1]]]) if len(pk) else pk\n                markers = np.zeros(mask.shape, dtype=np.int32)\n                for k, p in enumerate(pk, start=1):\n                    markers[p[0], p[1]] = k\n                if len(pk) > 1:\n                    ws = segmentation.watershed(-sm, markers, mask=mask, connectivity=2, watershed_line=True)\n                    mask = ws > 0\n                info[i] = '%d germes' % len(pk)\n        elif op == 'analyze':\n            if need():\n                lab = measure.label(mask, connectivity=2)\n                props = measure.regionprops(lab, intensity_image=meas)\n                kept = np.zeros(lab.max() + 1, dtype=np.int32)\n                rid = 0\n                min_a = float(st.get('minArea', 0))\n                max_a = float(st.get('maxArea', 0))\n                min_c = float(st.get('minCirc', 0))\n                for p in props:\n                    a = float(p.area)\n                    if min_a and a \u003c min_a:\n                        continue\n                    if max_a and a > max_a:\n                        continue\n                    y0, x0, y1, x1 = p.bbox\n                    if st.get('edges') and (x0 == 0 or y0 == 0 or x1 == w or y1 == h):\n                        continue\n                    per = float(p.perimeter) if p.perimeter > 0 else 1.0\n                    circ = min(1.0, 4.0 * np.pi * a / (per * per))\n                    if min_c and circ \u003c min_c:\n                        continue\n                    rid += 1\n                    kept[p.label] = rid\n                    cy, cx = p.centroid\n                    ang = float(np.degrees(p.orientation) + 90.0) % 180.0\n                    mean = float(p.intensity_mean)\n                    rows.append({\n                        'id': rid, 'x': float(cx) + 0.5, 'y': float(cy) + 0.5, 'area': a, 'perim': per, 'circ': circ,\n                        'major': float(p.axis_major_length), 'minor': float(max(p.axis_minor_length, 1e-9)),\n                        'ar': float(p.axis_major_length / max(p.axis_minor_length, 1e-9)), 'angle': ang,\n                        'mean': mean, 'rawInt': mean * a, 'ed': float(p.equivalent_diameter_area),\n                        'bx': int(x0), 'by': int(y0), 'bw': int(x1 - x0), 'bh': int(y1 - y0),\n                        'solidity': float(p.solidity), 'ecc': float(p.eccentricity), 'feret': float(p.feret_diameter_max)})\n                labels = kept[lab]\n                particles = True\n                info[i] = '%d particules' % len(rows)\n\n    if hist is None:\n        hist = _hist256(gray)\n    meta = {'rows': rows, 'thr': thr, 'info': info, 'warn': warn, 'hist': [int(v) for v in hist], 'particles': particles}\n    if labels is None:\n        labels = np.zeros(gray.shape, dtype=np.int32)\n    if mask is None:\n        mask = np.zeros(gray.shape, dtype=bool)\n    return meta, labels.astype(np.int32), mask.astype(np.uint8), gray.astype(np.float32)\n\n\ndef run_pipeline_js(rgba_js, raw_js, w, h, maxv, steps_json, minv=0.0, rawtype='u16'):\n    rgba = np.frombuffer(rgba_js.to_py(), dtype=np.uint8)\n    raw = None\n    if raw_js is not None:\n        raw = np.frombuffer(raw_js.to_py(), dtype=np.float32 if rawtype == 'f32' else np.uint16)\n    steps = json.loads(steps_json)\n    meta, labels, mask, gray = run_core(rgba, raw, int(w), int(h), float(maxv), steps, float(minv))\n    return to_js([json.dumps(meta), labels.ravel(), mask.ravel(), gray.ravel()])\n";
@@ -2868,31 +4390,34 @@ IO.ijmRois = function (rings, rows, name) {
   return L.join('\n');
 };
 IO.ijmPipeline = function (steps, pid, scale) {
-  var L = ['// Équivalent ImageJ / Fiji du pipeline LUMEN ' + pid + '.', '// ATTENTION : correspondance APPROXIMATIVE (algorithmes proches mais non identiques). Comparez les comptages avant de conclure.', '// Les commandes « Auto Local Threshold » exigent le plugin Fiji du même nom.', 'run("8-bit");'];
+  var act = steps.filter(function (s) { return s.on !== false; }), exact = act.length > 0 && act.every(function (s) { return (s.op === 'channel' && s.conv === 'ij' && s.ch === 'gray') || (s.op === 'background' && s.method === 'ij') || (s.op === 'threshold' && (/^ij_/.test(s.method) || s.method === 'manual')) || s.op === 'fill' || s.op === 'invert' || (s.op === 'watershed' && s.mode === 'ij') || (s.op === 'analyze' && s.mode === 'ij'); });
+  var L = ['// Équivalent ImageJ / Fiji du pipeline LUMEN ' + pid + '.', exact ? '// Correspondance EXACTE : toutes les étapes sont en mode ImageJ (algorithmes portés ligne à ligne, validés pixel à pixel contre ImageJ).' : '// ATTENTION : correspondance APPROXIMATIVE pour les étapes hors mode ImageJ. Le préréglage « Compatibilité Fiji » donne une correspondance exacte.', '// Les commandes « Auto Local Threshold » exigent le plugin Fiji du même nom.', 'run("8-bit");'];
+  if (exact) L.push('id = getImageID(); run("Duplicate...", "title=lumen_mesure"); selectImage(id); // copie 8 bits pour les mesures d\'intensité');
   if (scale) L.push('run("Set Scale...", "distance=' + scale.ppu + ' known=1 unit=' + (scale.unit === 'µm' ? 'um' : scale.unit) + '");');
   var mm = { otsu: 'Otsu', li: 'Li', triangle: 'Triangle', isodata: 'IsoData' }, thrDone = false, minA = 0, maxA = 'Infinity', circ = 0, edges = false;
   steps.forEach(function (s, i) {
     if (s.on === false) return; L.push('// étape ' + (i + 1) + ' : ' + s.op);
     switch (s.op) {
       case 'channel': if (s.ch !== 'gray') L.push('// canal ' + s.ch + ' : utilisez Image > Color > Split Channels puis sélectionnez le canal'); break;
-      case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + '"); // approximation (LUMEN soustrait un flou gaussien)'); break;
+      case 'background': L.push('run("Subtract Background...", "rolling=' + s.radius + (s.method === 'ij' ? (s.bg === 'light' ? ' light' : '') + '");' : '"); // approximation (LUMEN soustrait un flou gaussien)')); break;
       case 'blur': L.push('run("Gaussian Blur...", "sigma=' + s.sigma + '");'); break;
       case 'bc': L.push('// luminosité ' + s.b + ' / contraste ×' + s.c + ' : à régler via Image > Adjust > Brightness/Contrast'); break;
       case 'invert': L.push('run("Invert");'); break;
       case 'threshold':
         if (s.method === 'adaptive') L.push('run("Auto Local Threshold", "method=Mean radius=' + s.radius + ' parameter_1=' + (s.objects === 'bright' ? -s.offset : s.offset) + ' parameter_2=0 ' + (s.objects === 'bright' ? 'white' : '') + '");');
         else if (s.method === 'manual') L.push('setThreshold(' + (s.objects === 'bright' ? (s.value + 1) + ', 255' : '0, ' + s.value) + ');');
-        else L.push('setAutoThreshold("' + mm[s.method] + (s.objects === 'bright' ? ' dark' : '') + '");');
+        else L.push('setAutoThreshold("' + (/^ij_/.test(s.method) ? s.method.slice(3) : mm[s.method]) + (s.objects === 'bright' ? ' dark' : '') + '");');
         L.push('setOption("BlackBackground", true); run("Convert to Mask");'); thrDone = true; break;
       case 'morph': { var cmd = { open: 'Open', close: 'Close', erode: 'Erode', dilate: 'Dilate' }[s.mode]; for (var q = 0; q < s.n; q++) L.push('run("' + cmd + '");'); break; }
       case 'stardist': L.push('run("Command From Macro", "command=[de.csbdresden.stardist.StarDist2D], args=[\'input\':\'" + getTitle() + "\', \'modelChoice\':\'' + (s.kind === 'he' ? 'Versatile (H&E nuclei)' : 'Versatile (fluorescent nuclei)') + '\', \'normalizeInput\':\'true\', \'percentileBottom\':\'1.0\', \'percentileTop\':\'99.8\', \'probThresh\':\'' + (s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692478 : 0.479071)) + '\', \'nmsThresh\':\'' + s.nms + '\', \'outputType\':\'Both\', \'nTiles\':\'1\'], process=[false]"); // plugin StarDist de Fiji (site de mise à jour CSBDeep + StarDist), même modèle'); thrDone = true; break;
       case 'fill': L.push('run("Fill Holes");'); break;
-      case 'watershed': L.push('run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;
+      case 'watershed': L.push(s.mode === 'ij' ? 'run("Watershed");' : 'run("Watershed"); // approximation (ImageJ : carte de distance EDM, paramètres différents)'); break;
       case 'analyze': minA = s.minArea; maxA = s.maxArea ? s.maxArea : 'Infinity'; circ = s.minCirc; edges = s.edges; break;
     }
   });
   if (!thrDone) L.push('// pas de seuillage dans ce pipeline');
   if (steps.some(function (s) { return s.op === 'stardist' && s.on !== false; })) { L.push('// StarDist renvoie une image d\'étiquettes et remplit le gestionnaire de ROI : mesurez avec roiManager("Measure");'); return L.join('\n'); }
+  if (exact) L.push('run("Set Measurements...", "area mean centroid perimeter fit shape feret\'s integrated redirect=lumen_mesure decimal=9");');
   L.push('run("Analyze Particles...", "size=' + minA + '-' + maxA + ' pixel circularity=' + (+circ).toFixed(2) + '-1.00 show=[Count Masks] display clear ' + (edges ? 'exclude ' : '') + 'summarize add");');
   return L.join('\n');
 };
@@ -3514,10 +5039,10 @@ O.stardist = async function (src, w, h, p, onProgress) {
 var C = LumenCore, X = window.LX, $ = X.$, $$ = X.$$, h = X.h, fmt = X.fmt, toast = X.toast, E = X.engine;
 
 /* ================= pipeline : schéma des opérations ================= */
-var THR_M = [['otsu', 'Otsu (auto)'], ['li', 'Li (auto)'], ['triangle', 'Triangle (auto)'], ['isodata', 'IsoData (auto)'], ['adaptive', 'Local adaptatif'], ['manual', 'Manuel']];
+var THR_M = [['otsu', 'Otsu (auto)'], ['li', 'Li (auto)'], ['triangle', 'Triangle (auto)'], ['isodata', 'IsoData (auto)'], ['adaptive', 'Local adaptatif'], ['manual', 'Manuel']].concat(IJT.METHODS.map(function (m) { return ['ij_' + m, 'ImageJ : ' + m]; }));
 var OPS = {
-  channel: { name: 'Canal', cat: 'prep', defs: { ch: 'gray' }, ui: [{ k: 'ch', t: 'sel', l: 'Canal', o: [['gray', 'Gris (luminance)'], ['r', 'Rouge'], ['g', 'Vert'], ['b', 'Bleu']] }] },
-  background: { name: 'Aplatir le fond', cat: 'prep', defs: { radius: 40 }, ui: [{ k: 'radius', t: 'rng', l: 'Rayon', min: 5, max: 200, step: 1, u: ' px' }] },
+  channel: { name: 'Canal', cat: 'prep', defs: { ch: 'gray', conv: 'lumen' }, ui: [{ k: 'ch', t: 'sel', l: 'Canal', o: [['gray', 'Gris (luminance)'], ['r', 'Rouge'], ['g', 'Vert'], ['b', 'Bleu']] }, { k: 'conv', t: 'sel', l: 'Conversion', o: [['lumen', 'LUMEN (précision native)'], ['ij', 'ImageJ 8 bits (= Fiji)']] }] },
+  background: { name: 'Aplatir le fond', cat: 'prep', defs: { radius: 40, method: 'flat', bg: 'dark' }, ui: [{ k: 'method', t: 'sel', l: 'Méthode', o: [['flat', 'LUMEN (fond flou)'], ['ij', 'Rolling ball ImageJ']], rebuild: true }, { k: 'radius', t: 'rng', l: 'Rayon', min: 5, max: 200, step: 1, u: ' px' }, { k: 'bg', t: 'sel', l: 'Fond', o: [['dark', 'Sombre'], ['light', 'Clair']], show: function (s) { return s.method === 'ij'; } }] },
   blur: { name: 'Flou gaussien', cat: 'prep', defs: { sigma: 1 }, ui: [{ k: 'sigma', t: 'rng', l: 'Sigma', min: 0.5, max: 10, step: 0.5, u: ' px' }] },
   bc: { name: 'Luminosité / contraste', cat: 'prep', defs: { b: 0, c: 1 }, ui: [{ k: 'b', t: 'rng', l: 'Luminosité', min: -100, max: 100, step: 1, u: '' }, { k: 'c', t: 'rng', l: 'Contraste', min: 0.2, max: 4, step: 0.05, u: '×' }] },
   invert: { name: 'Inverser', cat: 'prep', defs: {}, ui: [] },
@@ -3531,10 +5056,12 @@ var OPS = {
     { k: 'mode', t: 'sel', l: 'Opération', o: [['open', 'Ouverture'], ['close', 'Fermeture'], ['erode', 'Érosion'], ['dilate', 'Dilatation']] },
     { k: 'n', t: 'rng', l: 'Itérations', min: 1, max: 10, step: 1, u: '' }] },
   fill: { name: 'Remplir les trous', cat: 'morph', defs: {}, ui: [] },
-  watershed: { name: 'Séparer les objets', cat: 'morph', defs: { sep: 4, tol: 1 }, ui: [
-    { k: 'sep', t: 'rng', l: 'Distance min.', min: 2, max: 12, step: 1, u: ' px' },
-    { k: 'tol', t: 'rng', l: 'Tolérance', min: 0, max: 4, step: 0.25, u: ' px' }] },
-  analyze: { name: 'Analyse de particules', cat: 'measure', defs: { minArea: 30, maxArea: 0, edges: true, minCirc: 0 }, ui: [
+  watershed: { name: 'Séparer les objets', cat: 'morph', defs: { sep: 4, tol: 1, mode: 'lumen' }, ui: [
+    { k: 'mode', t: 'sel', l: 'Méthode', o: [['lumen', 'LUMEN (réglable)'], ['ij', 'Watershed ImageJ']], rebuild: true },
+    { k: 'sep', t: 'rng', l: 'Distance min.', min: 2, max: 12, step: 1, u: ' px', show: function (s) { return s.mode !== 'ij'; } },
+    { k: 'tol', t: 'rng', l: 'Tolérance', min: 0, max: 4, step: 0.25, u: ' px', show: function (s) { return s.mode !== 'ij'; } }] },
+  analyze: { name: 'Analyse de particules', cat: 'measure', defs: { minArea: 30, maxArea: 0, edges: true, minCirc: 0, mode: 'lumen' }, ui: [
+    { k: 'mode', t: 'sel', l: 'Mesures', o: [['lumen', 'LUMEN'], ['ij', 'Particules ImageJ']] },
     { k: 'minArea', t: 'num', l: 'Aire min. (px²)', min: 0 },
     { k: 'maxArea', t: 'num', l: 'Aire max. (0=∞)', min: 0 },
     { k: 'minCirc', t: 'rng', l: 'Circ. min.', min: 0, max: 1, step: 0.05, u: '' },
@@ -3570,6 +5097,7 @@ var PRESETS = {
   stardist_he: function () { return [S('channel'), S('stardist', { kind: 'he' }), S('analyze', { minArea: 10 })]; },
   dark: function () { return [S('channel'), S('blur'), S('threshold', { objects: 'dark' }), S('analyze', { minArea: 20 })]; },
   uneven: function () { return [S('channel'), S('blur'), S('threshold', { method: 'adaptive', radius: 25, offset: 6 }), S('morph'), S('fill'), S('watershed'), S('analyze')]; },
+  fiji: function () { return [S('channel', { conv: 'ij' }), S('background', { method: 'ij', radius: 50 }), S('threshold', { method: 'ij_Otsu' }), S('fill'), S('watershed', { mode: 'ij' }), S('analyze', { mode: 'ij' })]; },
   empty: function () { return []; }
 };
 
@@ -3590,8 +5118,8 @@ async function runJS(img, pl) {
     if (st.on === false) { info[i] = null; return; }
     var need = function () { if (!mask) { warn.push('Étape ' + (i + 1) + ' : seuillage requis avant'); info[i] = { text: 'ignoré' }; return false; } return true; };
     switch (st.op) {
-      case 'channel': gray = base(st.ch); meas = gray; mask = null; break;
-      case 'background': gray = C.flatten(gray, w, ht, st.radius); mask = null; break;
+      case 'channel': gray = st.conv === 'ij' ? (img.raw ? IJ8.fromRaw(img.raw) : IJ8.fromRGBA(img.rgba, w * ht, st.ch)) : base(st.ch); meas = gray; mask = null; if (st.conv === 'ij') info[i] = { text: '8 bits ImageJ' }; break;
+      case 'background': if (st.method === 'ij') { gray = IJB.subtract(IJ8.ints(gray), w, ht, st.radius, 255, { light: st.bg === 'light' }); info[i] = { text: 'rolling ball ImageJ' }; } else gray = C.flatten(gray, w, ht, st.radius); mask = null; break;
       case 'blur': gray = C.blur(gray, w, ht, st.sigma); mask = null; break;
       case 'bc': gray = C.brightnessContrast(gray, st.b, st.c); mask = null; break;
       case 'invert': gray = C.invert(gray); mask = null; break;
@@ -3601,14 +5129,14 @@ async function runJS(img, pl) {
           mask = C.adaptive(gray, w, ht, st.radius, st.offset, st.objects); thr = { t: null, otsu: o, objects: st.objects };
           for (q = 0; q < mask.length; q++) cnt += mask[q]; info[i] = { text: 'local (' + (cnt / mask.length * 100).toFixed(1) + ' %)' };
         } else {
-          var t = st.method === 'manual' ? Math.round(st.value) : C.autoThreshold(st.method, hs);
+          var t = st.method === 'manual' ? Math.round(st.value) : (st.method.indexOf('ij_') === 0 ? IJT.getThreshold(st.method.slice(3), Array.from(hs)) : C.autoThreshold(st.method, hs));
           mask = C.threshold(gray, t, st.objects); thr = { t: t, otsu: o, objects: st.objects };
           for (q = 0; q < mask.length; q++) cnt += mask[q]; info[i] = { T: t, text: 'T = ' + t + ' (' + (cnt / mask.length * 100).toFixed(1) + ' %)' };
         }
         break;
       case 'morph': if (need()) mask = C.morph(mask, w, ht, st.mode, st.n); break;
       case 'fill': if (need()) mask = C.fillHoles(mask, w, ht); break;
-      case 'watershed': if (need()) { var ws = C.watershed(mask, w, ht, st.sep, st.tol); mask = ws.mask; info[i] = { text: ws.seeds + ' germes' }; } break;
+      case 'watershed': if (need()) { if (st.mode === 'ij') { mask = IJW.watershed(mask, w, ht); info[i] = { text: 'watershed ImageJ' }; } else { var ws = C.watershed(mask, w, ht, st.sep, st.tol); mask = ws.mask; info[i] = { text: ws.seeds + ' germes' }; } } break;
       case 'plugin': {
         var pd = PL.defs[st.pid];
         if (!pd && st.src) { try { await PL.add(st.src); pd = PL.defs[st.pid]; } catch (e1) { warn.push('Étape ' + (i + 1) + ' : plugin illisible (' + e1.message + ')'); info[i] = { text: 'erreur' }; break; } }
@@ -3642,7 +5170,7 @@ async function runJS(img, pl) {
       case 'pycode': warn.push('Étape ' + (i + 1) + ' : code Python ignoré par le moteur JavaScript (chargez le moteur Python)'); info[i] = { text: 'ignoré (moteur JS)' }; break;
       case 'analyze':
         if (need()) {
-          var r = C.analyze(mask, meas, w, ht, { minArea: st.minArea, maxArea: st.maxArea, excludeEdges: st.edges, minCirc: st.minCirc });
+          var r = (st.mode === 'ij' ? IJP : C).analyze(mask, meas, w, ht, { minArea: st.minArea, maxArea: st.maxArea, excludeEdges: st.edges, minCirc: st.minCirc });
           particles = { rows: r.rows, labels: r.labels, summary: C.summary(r.rows, w, ht) }; info[i] = { text: r.rows.length + ' particules' };
         }
         break;
@@ -3653,7 +5181,7 @@ async function runJS(img, pl) {
   return { gray: gray, mask: mask, hist: hs, thr: thr, particles: particles, info: info, warn: warn, engine: 'js' };
 }
 async function execute(img, pl) {
-  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose'); });
+  var needJS = pl.steps.some(function (s) { return s.on !== false && (s.op === 'plugin' || s.op === 'onnx' || s.op === 'stardist' || s.op === 'cellpose' || s.conv === 'ij' || s.mode === 'ij' || s.method === 'ij' || /^ij_/.test(s.method || '')); });
   if (E.mode === 'py' && E.ready && !needJS) {
     try { await new Promise(function (r) { setTimeout(r, 0); }); return E.run(img, pl.steps); }
     catch (e) { setEngine('js'); toast('Python indisponible (' + String(e.message || e).slice(0, 60) + ') : retour au moteur JS'); }
@@ -3667,15 +5195,15 @@ async function execute(img, pl) {
 var COLS = [['id', 'ID', '', 0], ['x', 'X', 'l', 2], ['y', 'Y', 'l', 2], ['area', 'Aire', 'a', 3], ['perim', 'Périmètre', 'l', 3], ['circ', 'Circularité', '', 3],
   ['major', 'Grand axe', 'l', 3], ['minor', 'Petit axe', 'l', 3], ['ar', 'Rapport', '', 3], ['angle', 'Angle (°)', '', 1], ['mean', 'Intensité moy.', '', 2],
   ['intden', 'IntDen', '', 2], ['raw', 'RawIntDen', '', 0], ['ed', 'Diamètre éq.', 'l', 3],
-  ['solidity', 'Solidité', '', 3], ['ecc', 'Excentricité', '', 3], ['feret', 'Feret max', 'l', 3]];
+  ['solidity', 'Solidité', '', 3], ['ecc', 'Excentricité', '', 3], ['feret', 'Feret max', 'l', 3], ['minFeret', 'Feret min', 'l', 3], ['round', 'Rondeur', '', 3]];
 function unit() { return P.scale ? P.scale.unit : 'px'; }
 function calRow(r, kint, minv) {
   var k = P.scale ? 1 / P.scale.ppu : 1, a = r.area * k * k, ki = kint || 1, m = r.mean * ki + (minv || 0);
   var o = { id: r.id, x: r.x * k, y: r.y * k, area: a, perim: r.perim * k, circ: r.circ, major: r.major * k, minor: r.minor * k, ar: r.ar, angle: r.angle, mean: m, intden: a * m, raw: r.rawInt * ki + r.area * (minv || 0), ed: r.ed * k };
-  if (r.solidity !== undefined) { o.solidity = r.solidity; o.ecc = r.ecc; o.feret = r.feret * k; }
+  if (r.solidity !== undefined) { o.solidity = r.solidity; o.ecc = r.ecc; o.feret = r.feret * k; } if (r.minFeret !== undefined) { o.minFeret = r.minFeret * k; o.round = r.round; }
   return o;
 }
-function colsFor(rows) { var py = rows && rows.length && rows[0].solidity !== undefined; return COLS.filter(function (c) { return py || ['solidity', 'ecc', 'feret'].indexOf(c[0]) < 0; }); }
+function colsFor(rows) { var py = rows && rows.length && rows[0].solidity !== undefined; return COLS.filter(function (c) { return (c[0] === 'minFeret' || c[0] === 'round') ? (rows && rows.length && rows[0].minFeret !== undefined) : (py || ['solidity', 'ecc', 'feret'].indexOf(c[0]) < 0); }); }
 function colLabel(c) { return c[1] + (c[2] === 'l' ? ' (' + unit() + ')' : c[2] === 'a' ? ' (' + unit() + '²)' : ''); }
 function toTable(list, sep) {
   var cols = colsFor(list.length && list[0].rows), lines = [['Image'].concat(cols.map(colLabel)).join(sep)];
@@ -3910,20 +5438,20 @@ function renderMeas() {
 
 /* ================= Méthodes ================= */
 var DESC = {
-  channel: function (s, L, inf, img) { return img && img.raw ? L('image ' + img.bits + ' bits natives, traitée en virgule flottante 32 bits sans réduction à 8 bits (échelle linéaire sur la plage observée ' + +img.minv.toPrecision(5) + ' à ' + +img.maxv.toPrecision(5) + ')', img.bits + '-bit native image processed in 32-bit floating point without 8-bit reduction (linear scale over the observed range ' + +img.minv.toPrecision(5) + ' to ' + +img.maxv.toPrecision(5) + ')') : s.ch === 'gray' ? L('conversion en niveaux de gris', 'conversion to grayscale') : L('extraction du canal ' + { r: 'rouge', g: 'vert', b: 'bleu' }[s.ch], 'extraction of the ' + { r: 'red', g: 'green', b: 'blue' }[s.ch] + ' channel'); },
-  background: function (s, L) { return L('soustraction de l\'illumination de fond (flou gaussien, σ = ' + s.radius + ' px)', 'background illumination subtraction (Gaussian blur, σ = ' + s.radius + ' px)'); },
+  channel: function (s, L, inf, img) { if (s.conv === 'ij') return L('conversion en 8 bits selon la règle d\'ImageJ (plage min à max de l\'image)', 'conversion to 8-bit following the ImageJ rule (image min to max range)'); return img && img.raw ? L('image ' + img.bits + ' bits natives, traitée en virgule flottante 32 bits sans réduction à 8 bits (échelle linéaire sur la plage observée ' + +img.minv.toPrecision(5) + ' à ' + +img.maxv.toPrecision(5) + ')', img.bits + '-bit native image processed in 32-bit floating point without 8-bit reduction (linear scale over the observed range ' + +img.minv.toPrecision(5) + ' to ' + +img.maxv.toPrecision(5) + ')') : s.ch === 'gray' ? L('conversion en niveaux de gris', 'conversion to grayscale') : L('extraction du canal ' + { r: 'rouge', g: 'vert', b: 'bleu' }[s.ch], 'extraction of the ' + { r: 'red', g: 'green', b: 'blue' }[s.ch] + ' channel'); },
+  background: function (s, L) { if (s.method === 'ij') return L('soustraction du fond par rolling ball (algorithme d\'ImageJ « Subtract Background », Sternberg 1983 ; rayon ' + s.radius + ' px' + (s.bg === 'light' ? ', fond clair' : '') + ')', 'rolling-ball background subtraction (ImageJ "Subtract Background" algorithm, Sternberg 1983; radius ' + s.radius + ' px' + (s.bg === 'light' ? ', light background' : '') + ')'); return L('soustraction de l\'illumination de fond (flou gaussien, σ = ' + s.radius + ' px)', 'background illumination subtraction (Gaussian blur, σ = ' + s.radius + ' px)'); },
   blur: function (s, L) { return L('lissage gaussien (σ = ' + s.sigma + ' px)', 'Gaussian smoothing (σ = ' + s.sigma + ' px)'); },
   bc: function (s, L) { return L('ajustement de luminosité (' + s.b + ') et de contraste (×' + s.c + ')', 'brightness (' + s.b + ') and contrast (×' + s.c + ') adjustment'); },
   invert: function (s, L) { return L('inversion des intensités', 'intensity inversion'); },
   threshold: function (s, L, inf) {
     var ob = s.objects === 'bright' ? L('objets clairs', 'bright objects') : L('objets sombres', 'dark objects'), T = inf && inf.T !== undefined ? inf.T : s.value;
     if (s.method === 'adaptive') return L('seuillage local adaptatif (voisinage gaussien σ = ' + s.radius + ' px, décalage ' + s.offset + ', ' + ob + ')', 'adaptive local thresholding (Gaussian neighbourhood σ = ' + s.radius + ' px, offset ' + s.offset + ', ' + ob + ')');
-    var nm = { otsu: 'Otsu', li: 'Li', triangle: L('triangle', 'triangle'), isodata: 'IsoData' }[s.method];
+    var nm = { otsu: 'Otsu', li: 'Li', triangle: L('triangle', 'triangle'), isodata: 'IsoData' }[s.method]; if (/^ij_/.test(s.method)) nm = s.method.slice(3) + L(' (implémentation d\'ImageJ)', ' (ImageJ implementation)');
     return s.method === 'manual' ? L('seuillage manuel (T = ' + T + ', ' + ob + ')', 'manual thresholding (T = ' + T + ', ' + ob + ')') : L('seuillage ' + nm + ' (T = ' + T + ', ' + ob + ')', nm + ' thresholding (T = ' + T + ', ' + ob + ')');
   },
   morph: function (s, L) { var m = { open: ['ouverture', 'opening'], close: ['fermeture', 'closing'], erode: ['érosion', 'erosion'], dilate: ['dilatation', 'dilation'] }[s.mode]; return L(m[0] + ' morphologique (' + s.n + ' itération(s), voisinage 3×3)', 'morphological ' + m[1] + ' (' + s.n + ' iteration(s), 3×3 neighbourhood)'); },
   fill: function (s, L) { return L('remplissage des trous', 'hole filling'); },
-  watershed: function (s, L) { return L('séparation des objets contigus par watershed sur carte de distance (distance minimale entre centres ' + s.sep + ' px, tolérance de fusion ' + s.tol + ' px)', 'splitting of touching objects by distance-map watershed (minimum centre distance ' + s.sep + ' px, merge tolerance ' + s.tol + ' px)'); },
+  watershed: function (s, L) { if (s.mode === 'ij') return L('séparation des objets contigus par le watershed binaire d\'ImageJ (carte de distance euclidienne, tolérance 0,5)', 'splitting of touching objects with the ImageJ binary watershed (Euclidean distance map, tolerance 0.5)'); return L('séparation des objets contigus par watershed sur carte de distance (distance minimale entre centres ' + s.sep + ' px, tolérance de fusion ' + s.tol + ' px)', 'splitting of touching objects by distance-map watershed (minimum centre distance ' + s.sep + ' px, merge tolerance ' + s.tol + ' px)'); },
   plugin: function (s, L) { return L('plugin JavaScript « ' + s.pid + ' » (empreinte du code ' + s.hash + ', paramètres ' + JSON.stringify(s.params) + ')', 'JavaScript plugin "' + s.pid + '" (code fingerprint ' + s.hash + ', parameters ' + JSON.stringify(s.params) + ')'); },
   cellpose: function (s, L) { return L('segmentation des cellules par Cellpose (Stringer et al., Nat. Methods 2021 ; modèle ' + s.model + ', empreinte ' + s.sha + ', exécuté par ONNX Runtime Web ; diamètre ' + s.diam + ' px, seuil de probabilité ' + s.cellprob + ', tolérance sur les flux ' + s.flow + ' ; reconstruction des masques à partir des flux réimplémentée en JavaScript)', 'cell segmentation with Cellpose (Stringer et al., Nat. Methods 2021; model ' + s.model + ', fingerprint ' + s.sha + ', run with ONNX Runtime Web; diameter ' + s.diam + ' px, cell probability threshold ' + s.cellprob + ', flow threshold ' + s.flow + '; mask reconstruction from flows reimplemented in JavaScript)'); },
   stardist: function (s, L) { var nm = s.kind === 'he' ? '2D_versatile_he' : '2D_versatile_fluo', pt = s.prob > 0 ? s.prob : (s.kind === 'he' ? 0.692 : 0.479); return L('segmentation des noyaux par StarDist (Schmidt et al., MICCAI 2018 ; modèle pré-entraîné ' + nm + ' converti en ONNX, exécuté par ONNX Runtime Web ; normalisation aux percentiles 1 et 99,8 ; seuil de probabilité ' + pt + ', recouvrement toléré ' + s.nms + ')', 'nuclei segmentation with StarDist (Schmidt et al., MICCAI 2018; pretrained model ' + nm + ' converted to ONNX, run with ONNX Runtime Web; 1 to 99.8 percentile normalization; probability threshold ' + pt + ', NMS threshold ' + s.nms + ')'); },
@@ -4059,7 +5587,7 @@ function renderSteps() {
     def.ui.forEach(function (u) {
       if (u.show && !u.show(st)) return;
       ctl.append(h('label', {}, u.l));
-      if (u.t === 'sel') ctl.append(h('select', { onchange: function () { st[u.k] = this.value; if (u.rebuild) renderSteps(); schedule(); } }, u.o.map(function (o) { return h('option', { value: o[0], selected: st[u.k] === o[0] }, o[1]); })));
+      if (u.t === 'sel') ctl.append(h('select', { style: 'min-width:0;max-width:100%;width:100%', onchange: function () { st[u.k] = this.value; if (u.rebuild) renderSteps(); schedule(); } }, u.o.map(function (o) { return h('option', { value: o[0], selected: st[u.k] === o[0] }, o[1]); })));
       else if (u.t === 'rng') {
         var val = h('span', { class: 'v' }, st[u.k] + (u.u || ''));
         ctl.append(h('div', { class: 'rg' }, h('input', { type: 'range', min: u.min, max: u.max, step: u.step, value: st[u.k], oninput: function () { st[u.k] = parseFloat(this.value); val.textContent = st[u.k] + (u.u || ''); schedule(); } }), val));
@@ -4975,6 +6503,7 @@ var CMP = {
     ['Traitement par lot', [Y, M, Y, Y, M, Y, Y]],
     ['Images 16 bits natives (plage et unités d\'origine)', [Y, Y, Y, Y, Y, Y, Y]],
     ['Images 32 bits en virgule flottante', [Y, Y, Y, Y, Y, Y, Y]],
+    ['Algorithmes ImageJ de référence, résultats identiques (17 seuils, rolling ball, watershed, Analyze Particles)', [Y, Y, N, M, N, N, Y]],
     ['Validé sur de vraies images de microscopie', [Y, M, Y, Y, Y, Y, Y]],
     ['g', 'Formats et échelle'],
     ['Zeiss CZI, Leica LIF, Nikon ND2 natifs', [Y, M, Y, Y, M, M, Y]],
@@ -5189,7 +6718,7 @@ X.menus([
     { label: '🖱️ Compter à la main', key: 'N', fn: function () { setTool('count'); showTab('qc'); } }, { label: '🕶️ Mode aveugle', fn: function () { $('#chkBlind').checked = !state.blind; $('#chkBlind').onchange.call($('#chkBlind')); }, check: function () { return state.blind; } }, { sep: 1 },
     { label: '📏 Mesurer une distance', key: 'M', fn: function () { setTool('measure'); } }]; } },
   { label: 'Pipeline', items: function () { return [
-    { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: '🧠 StarDist : noyaux en fluorescence', fn: function () { loadPreset('stardist'); } }, { label: '🧠 StarDist : noyaux H&E', fn: function () { loadPreset('stardist_he'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
+    { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: '🔬 Compatibilité Fiji (identique à ImageJ)', fn: function () { loadPreset('fiji'); } }, { label: '🧠 StarDist : noyaux en fluorescence', fn: function () { loadPreset('stardist'); } }, { label: '🧠 StarDist : noyaux H&E', fn: function () { loadPreset('stardist_he'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
     { label: 'Copier le pipeline (JSON)', fn: function () { X.copy(pipeJSON(), 'Pipeline'); } }, { label: 'Importer un pipeline…', fn: importPipe }]; } },
   { label: 'Affichage', items: function () { return [
     { label: '◐ Thème clair / sombre', fn: function () { X.toggleTheme(); } }, { label: 'Numéros des particules', fn: function () { state.numbers = !state.numbers; draw(); }, check: function () { return state.numbers; } }]; } },
@@ -5205,7 +6734,7 @@ X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); }
 X.setTheme(X.store.get('theme', 'dark')); X.missions.render(); $('#tabbtn-mis').textContent = '🏆 ' + X.missions.count() + '/' + X.missions.total;
 setTool('pan'); setEngine('js'); renderSteps(); renderImages(); commit(); refresh();
 toolHint(); setTimeout(function () { if (!new URLSearchParams(location.search).toString()) welcome(false); }, 600);
-window.LUMEN = { welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
+window.LUMEN = { presets: PRESETS, ijm: function (st) { return IO.ijmPipeline(st, 'test', null); }, welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
 })();
 
 </script>

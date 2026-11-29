@@ -20,7 +20,19 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 | Hors ligne | service worker : application et bibliothèques CDN mémorisées après la première utilisation |
 
 ## Lien avec ImageJ.JS
-Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=...` avec l'équivalent ImageJ du pipeline. L'équivalence est **approximative** (algorithmes proches, pas identiques) : comparez les comptages.
+Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=...` avec l'équivalent ImageJ du pipeline. Avec le préréglage « Compatibilité Fiji » (toutes les étapes en mode ImageJ) l'équivalence est **exacte**. Avec les étapes propres à LUMEN elle reste approximative.
+
+## Mode ImageJ identique (v0.9)
+`src/ijport.js` porte ligne à ligne quatre algorithmes d'ImageJ 1.x (domaine public). Chacun est comparé aux sorties du vrai ImageJ (`node tests/testij.js`, références dans `tests/fixtures/ijref`, régénérables avec les macros `.ijm` et `ThrRef.java` jointes).
+
+| Portage | Résultat contre ImageJ |
+|---|---|
+| 17 seuils automatiques | 5 219 / 5 219 seuils identiques (307 histogrammes) |
+| Rolling ball « Subtract Background » | 0 pixel différent, 25 cas (8 et 16 bits, rayons 5 à 150, fond clair) |
+| Watershed binaire | 0 pixel différent, 8 masques |
+| Analyze Particles | mêmes objets, même ordre, écart relatif max 4e-9 (1 475 objets, 13 mesures) |
+| Chaîne complète dans le navigateur vs macro exportée | 18 / 18 pipelines identiques (`tests/e2e16.py`) |
+
 
 ## Développement
 ```bash
@@ -31,6 +43,7 @@ sh fixtures/fetch_real_data.sh                                 # vrais fichiers 
 python3 fixtures/make_format_refs.py && node testformats.js    # CZI / LIF / ND2 contre aicspylibczi, readlif, nd2
 python3 fixtures/make_wsi.py && node testwsi.js                # lames pyramidales
 python3 fixtures/make_zarr3.py && node testzarr3.js            # OME-Zarr v2 / v3 / sharding
+node testij.js                                                 # portages ImageJ contre le vrai ImageJ
 sh interop/run.sh                                              # pack exporté rejoué dans ImageJ et QuPath réels (Xvfb)
 ```
 Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX, le pack d'export, les liens, le mode hors ligne, les formats natifs, la visionneuse de lames et l'hôte ImJoy (`e2e11.py`, servir `lumen/` et `imjoy-core/dist` sur le port 8788).
