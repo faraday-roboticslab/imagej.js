@@ -1,0 +1,29 @@
+name: LUMEN tests
+on:
+  push:
+    paths: ['lumen/**']
+  pull_request:
+    paths: ['lumen/**']
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy tifffile zarr numcodecs onnx onnxruntime pillow
+      - name: Build
+        run: cd lumen/src && node build.js && git diff --exit-code ../index.html
+      - name: Tests
+        run: |
+          cd lumen/tests
+          python make_fixtures.py
+          node test.js
+          node testio.js
+          node test3d.js
+          (cd /tmp/fx/zarrs && python -m http.server 8777 &) ; sleep 2
+          node testzarr.js

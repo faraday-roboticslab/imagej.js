@@ -1,3 +1,5 @@
+> **Fork Faraday Lab.** Ce dépôt est un fork de [imjoy-team/imagej.js](https://github.com/imjoy-team/imagej.js) (MIT). ImageJ.JS reste inchangé ; la branche `lumen` ajoute **[LUMEN](lumen/README.md)**, un outil d'analyse d'images reproductible 100 % navigateur, servi sous `/lumen/`, qui reprend les idées d'ImageJ.JS (liens de partage, API ImJoy, OME-Zarr, installation de macro par URL).
+
 # ImageJ.JS: ImageJ running in the browser
 [![launch ImJoy](https://imjoy.io/static/badge/launch-imjoy-badge.svg)](https://imjoy.io/#/app?workspace=imagej&plugin=https://ij.imjoy.io)
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/imjoy-team/imagej-js-notebooks/master?filepath=examples%2Fgetting-started.ipynb)

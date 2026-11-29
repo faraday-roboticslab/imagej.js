@@ -54,6 +54,12 @@ const config = (env, argv) => ({
       },
       {
         from: path.resolve(__dirname, 'src', 'imagej-js-chatbot-extension.imjoy.html')
+      },
+      {
+        // LUMEN (Faraday Lab) : page autonome servie sous /lumen/
+        from: path.resolve(__dirname, 'lumen'),
+        to: path.resolve(__dirname, 'dist', 'lumen'),
+        ignore: ['src/**', 'tests/**', 'README.md']
       }
     ]),
     new HtmlWebpackPlugin({
