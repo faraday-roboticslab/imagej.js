@@ -30,7 +30,7 @@ Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=.
 | 17 seuils automatiques | 5 219 / 5 219 seuils identiques (307 histogrammes) |
 | Rolling ball « Subtract Background » | 0 pixel différent, 25 cas (8 et 16 bits, rayons 5 à 150, fond clair) |
 | Watershed binaire | 0 pixel différent, 8 masques |
-| Analyze Particles | mêmes objets, même ordre, écart relatif max 4e-9 (1 475 objets, 13 mesures) |
+| Analyze Particles | mêmes objets, même ordre, écart relatif max 4e-9 (1 575 objets, 13 mesures) |
 | Chaîne complète dans le navigateur vs macro exportée | 18 / 18 pipelines identiques (`tests/e2e16.py`) |
 
 

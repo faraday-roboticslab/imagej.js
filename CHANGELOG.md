@@ -5,7 +5,7 @@
  - Seuillage : les 17 méthodes automatiques d'ImageJ (Default, Huang, Intermodes, IsoData, IJ_IsoData, Li, MaxEntropy, Mean, MinError, Minimum, Moments, Otsu, Percentile, RenyiEntropy, Shanbhag, Triangle, Yen) ; 5 219 seuils identiques sur 5 219
  - Aplatir le fond : « Subtract Background » rolling ball d'ImageJ, fond sombre ou clair ; 0 pixel différent sur 25 cas (8 et 16 bits, rayons 5 à 150)
  - Séparer les objets : watershed binaire d'ImageJ (carte de distance euclidienne + MaximumFinder) ; 0 pixel différent sur 8 masques
- - Analyse de particules : « Analyze Particles » d'ImageJ (contour Wand 8-connexe, périmètre tracé, ellipse ajustée, enveloppe convexe, Feret max et min, rondeur, solidité) ; mêmes objets dans le même ordre, écart relatif maximal 4e-9 sur 1 475 objets
+ - Analyse de particules : « Analyze Particles » d'ImageJ (contour Wand 8-connexe, périmètre tracé, ellipse ajustée, enveloppe convexe, Feret max et min, rondeur, solidité) ; mêmes objets dans le même ordre, écart relatif maximal 4e-9 sur 1 575 objets
  - Canal : conversion 8 bits selon la règle d'ImageJ ; préréglage « Compatibilité Fiji » ; la macro Fiji exportée devient exacte quand toutes les étapes sont en mode ImageJ
  - Chaîne complète LUMEN (navigateur) contre la macro exportée rejouée dans ImageJ : 18 pipelines sur 18 identiques (6 images réelles dont 2 en 16 bits, 3 pipelines), `tests/e2e16.py`
  - Les listes déroulantes des étapes ne débordent plus du panneau
