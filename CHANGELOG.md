@@ -9,6 +9,7 @@
  - Formats natifs supplémentaires : Gatan DM3 / DM4, MRC / CCP4, DICOM non compressé, NIfTI-1 (`.nii`, `.nii.gz`), FITS, NRRD (brut et gzip), MetaMorph STK, Princeton SPE, NumPy NPY, PGM / PPM, import de fichier brut ; 26 fichiers (17 réels) comparés à leur lecteur Python de référence, 0 valeur différente ; DeltaVision lu par le même code que MRC mais non vérifié sur un fichier réel
  - Chaîne complète LUMEN contre la macro exportée rejouée dans ImageJ : 24 pipelines sur 24, dont un avec médian, Unsharp Mask, flou, moyen et morphologie itérée
  - Lecture de l'intervalle temporel (`finterval`) des TIFF ImageJ
+ - Import d'une macro ImageJ en étapes de pipeline modifiables, avec rapport commande par commande ; les commandes reconnues utilisent les portages ImageJ identiques (même résultat que l'exécution de la macro comme script)
 
 **Fork Faraday Lab, LUMEN v0.9**
  - Mode ImageJ identique : quatre algorithmes d'ImageJ (domaine public) portés ligne à ligne en JavaScript et validés contre le vrai ImageJ

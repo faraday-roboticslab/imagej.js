@@ -6244,6 +6244,127 @@ $('#bPreset').onclick = function () { loadPreset($('#preset').value); };
 $('#bPipeCopy').onclick = function () { X.copy(pipeJSON(), 'Pipeline JSON'); };
 function importPipe() { X.textModal('Importer un pipeline (JSON)', '', function (t) { var o = sanitize(JSON.parse(t)); var go = function () { P.steps = o.steps; if (o.scale) P.scale = o.scale; renderSteps(); schedule(); toast('Pipeline importé ✓'); }; if (o.hasCode) X.modal({ title: '⚠️ Ce pipeline contient du code', body: h('p', {}, 'Il embarque du code (plugin JavaScript ou étape Python) qui sera exécuté localement. Ne continuez que si vous faites confiance à sa source.'), actions: [{ label: 'Importer et exécuter', primary: true, fn: go }, { label: 'Annuler' }] }); else go(); }, 'Importer'); }
 $('#bPipeLoad').onclick = importPipe;
+/* ================= lecteur de macros ImageJ (.ijm) : commandes courantes vers étapes LUMEN modifiables ================= */
+var IJM = (function () {
+  var CTRL = /\b(for|while|if|else|function|macro|do)\b/;
+  function stripComments(t) { return t.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:"'])\/\/.*$/gm, '$1'); }
+  function splitTop(s, sep) {
+    var out = [], cur = '', q = null, d = 0, i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s[i];
+      if (q) { cur += c; if (c === '\\') { cur += s[++i] || ''; } else if (c === q) q = null; continue; }
+      if (c === '"' || c === "'") { q = c; cur += c; continue; }
+      if (c === '(' || c === '[') d++; if (c === ')' || c === ']') d--;
+      if (c === sep && d === 0) { out.push(cur); cur = ''; continue; }
+      cur += c;
+    }
+    if (cur.trim()) out.push(cur); return out;
+  }
+  function lit(a) {
+    a = a.trim(); var parts = splitTop(a, '+'), s = '', k, p, m;
+    for (k = 0; k < parts.length; k++) {
+      p = parts[k].trim();
+      if ((m = /^"((?:[^"\\]|\\.)*)"$/.exec(p)) || (m = /^'((?:[^'\\]|\\.)*)'$/.exec(p))) s += m[1].replace(/\\(.)/g, '$1');
+      else if (/^-?\d+(\.\d+)?$/.test(p)) s += p;
+      else return null;
+    }
+    return s;
+  }
+  function opt(o, key) { var m = new RegExp('(?:^|\\s)' + key + '=(\\[[^\\]]*\\]|\\S+)', 'i').exec(o || ''); return m ? m[1].replace(/^\[|\]$/g, '') : null; }
+  function flag(o, key) { return new RegExp('(?:^|\\s)' + key + '(?:\\s|$)', 'i').test(o || ''); }
+  function num(v) { if (v === null || v === undefined) return null; if (/^infinity$/i.test(v)) return Infinity; var n = parseFloat(v); return isFinite(n) ? n : null; }
+  function parse(text) {
+    var steps = [], rep = [], scale = null, pend = null, ctrl = false, sawAnalyze = false, sawThr = false, iters = 1;
+    var T = stripComments(String(text || ''));
+    if (CTRL.test(T.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) ctrl = true;
+    var stm = splitTop(T.replace(/[{}]/g, ';'), ';');
+    var note = function (cmd, st, msg) { rep.push({ cmd: cmd, status: st, note: msg || '' }); };
+    var push = function (s) { steps.push(s); };
+    var flushThr = function () { if (pend) { push(pend); pend = null; } };
+    push(S('channel', { conv: 'ij' }));
+    stm.forEach(function (raw) {
+      var s = raw.replace(/\s+/g, ' ').trim(); if (!s) return;
+      s = s.replace(/^(?:var\s+)?\w+\s*=\s*(?=\w+\s*\()/, '');
+      var m = /^(\w+)\s*\((.*)\)$/.exec(s); if (!m) return;
+      var fn = m[1], args = splitTop(m[2], ',').map(lit), a0 = args[0], a1 = args[1], dyn = args.some(function (x) { return x === null; });
+      if (fn === 'run') {
+        if (a0 === null || a0 === undefined) { note('run(...)', 'ignored', 'nom de commande calculé, non interprété'); return; }
+        var c = a0, o = a1 || '', k, v;
+        if (dyn && args.length > 1 && a1 === null) { note(c, 'ignored', 'options calculées (variables), non interprétées'); return; }
+        switch (c) {
+          case '8-bit': note(c, 'ok', 'conversion 8 bits ImageJ'); return;
+          case 'Subtract Background...': v = num(opt(o, 'rolling')); if (v === null) { note(c, 'ignored', 'rayon absent'); return; }
+            push(S('background', { method: 'ij', radius: v, bg: flag(o, 'light') ? 'light' : 'dark' }));
+            note(c, flag(o, 'sliding') || flag(o, 'disable') || flag(o, 'create') ? 'approx' : 'ok', flag(o, 'sliding') || flag(o, 'disable') || flag(o, 'create') ? 'options sliding / disable / create non reproduites' : 'rolling ball ImageJ, rayon ' + v); return;
+          case 'Gaussian Blur...': v = num(opt(o, 'sigma')); if (v === null) v = num(opt(o, 'radius')); if (v === null) { note(c, 'ignored', 'sigma absent'); return; }
+            push(S('blur', { sigma: v, mode: 'ij' })); note(c, 'ok', 'Gaussian Blur ImageJ, sigma ' + v + ' px'); return;
+          case 'Median...': case 'Mean...': v = num(opt(o, 'radius')); if (v === null) { note(c, 'ignored', 'rayon absent'); return; }
+            push(S('filter', { kind: c === 'Median...' ? 'median' : 'mean', radius: v })); note(c, 'ok', 'filtre ImageJ, rayon ' + v + ' px'); return;
+          case 'Unsharp Mask...': v = num(opt(o, 'radius')); k = num(opt(o, 'mask')); if (v === null) { note(c, 'ignored', 'rayon absent'); return; }
+            push(S('filter', { kind: 'unsharp', radius: v, weight: k === null ? 0.6 : k })); note(c, 'ok', 'Unsharp Mask ImageJ'); return;
+          case 'Invert': push(S('invert')); note(c, 'ok'); return;
+          case 'Fill Holes': flushThr(); push(S('fill')); note(c, 'ok'); return;
+          case 'Watershed': flushThr(); push(S('watershed', { mode: 'ij' })); note(c, 'ok', 'Watershed ImageJ'); return;
+          case 'Erode': case 'Dilate': case 'Open': case 'Close-': case 'Close':
+            flushThr(); k = { Erode: 'erode', Dilate: 'dilate', Open: 'open', 'Close-': 'close', Close: 'close' }[c];
+            push(S('morph', { mode: k, n: Math.min(10, iters), impl: 'ij' })); note(c, 'ok', 'morphologie binaire ImageJ' + (iters > 1 ? ', ' + iters + ' itérations' : '')); return;
+          case 'Options...': v = num(opt(o, 'iterations')); if (v !== null) iters = Math.max(1, Math.round(v)); k = num(opt(o, 'count'));
+            note(c, k !== null && k !== 1 ? 'approx' : 'ok', k !== null && k !== 1 ? 'count=' + k + ' non reproduit (count=1 utilisé)' : 'itérations = ' + iters); return;
+          case 'Set Scale...': var dist = num(opt(o, 'distance')), known = num(opt(o, 'known')), unit = opt(o, 'unit') || 'px';
+            if (!(dist > 0) || !(known > 0)) { scale = null; note(c, 'ok', 'échelle retirée'); return; }
+            scale = { ppu: dist / known, unit: /^(um|µm|micron)/i.test(unit) ? 'µm' : unit.slice(0, 4) }; note(c, 'ok', dist + ' px = ' + known + ' ' + scale.unit); return;
+          case 'Convert to Mask': case 'Make Binary':
+            if (!pend) { pend = S('threshold', { method: 'ij_Default', objects: 'bright' }); note(c, 'approx', 'aucun seuil défini avant : seuil ImageJ par défaut'); }
+            else note(c, 'ok', 'masque binaire'); flushThr(); sawThr = true; return;
+          case 'Auto Local Threshold': var meth = opt(o, 'method') || 'Mean';
+            push(S('threshold', { method: 'adaptive', radius: num(opt(o, 'radius')) || 15, offset: Math.abs(num(opt(o, 'parameter_1')) || 0), objects: flag(o, 'white') ? 'bright' : 'dark' })); sawThr = true;
+            note(c, 'approx', /^mean$/i.test(meth) ? 'seuil local LUMEN (équivalent Mean), à comparer' : 'méthode ' + meth + ' remplacée par un seuil local Mean'); return;
+          case 'Analyze Particles...': flushThr(); sawAnalyze = true;
+            var sz = opt(o, 'size') || '0-Infinity', ps = sz.split('-'), mn = num(ps[0]) || 0, mx = ps.length > 1 ? num(ps[1]) : null, cir = (opt(o, 'circularity') || '0-1').split('-');
+            var px = flag(o, 'pixel'), f = (!px && scale) ? scale.ppu * scale.ppu : 1;
+            push(S('analyze', { mode: 'ij', minArea: Math.round(mn * f), maxArea: (mx === null || mx === Infinity) ? 0 : Math.round(mx * f), minCirc: num(cir[0]) || 0, edges: flag(o, 'exclude') }));
+            note(c, 'ok', 'Particules ImageJ' + (!px && scale ? ' (aires converties vers px²)' : '')); return;
+          case 'Duplicate...': case 'Select None': case 'Select All': case 'Close All': case 'Collect Garbage': case 'Clear Results': case 'Set Measurements...': case 'Misc...': case 'Tile': case 'Select Bounding Box (guess background color)':
+            note(c, 'ok', 'sans effet sur le pipeline'); return;
+          case 'Enhance Contrast...': case 'Enhance Contrast': case 'Brightness/Contrast...': note(c, 'approx', 'affichage seulement, ignoré (n\'altère pas les pixels sans « normalize »)'); return;
+          case 'Top Hat...': case 'Find Edges': case 'Variance...': case 'Minimum...': case 'Maximum...': case 'Despeckle': case 'Remove Outliers...': case 'Find Maxima...': case 'Skeletonize': case 'Outline': case 'Distance Map': case 'Ultimate Points': case 'Voronoi':
+            note(c, 'ignored', 'commande non disponible dans LUMEN, étape non reproduite'); return;
+          default: note(c, 'ignored', 'commande inconnue de LUMEN, étape non reproduite');
+        }
+        return;
+      }
+      if (fn === 'setAutoThreshold') {
+        var spec = (a0 || 'Default').trim(), tk = spec.split(/\s+/), name = tk[0], dark = /\bdark\b/i.test(spec);
+        var nm = IJT.METHODS.filter(function (x) { return x.toLowerCase() === name.toLowerCase(); })[0];
+        if (!nm) { note('setAutoThreshold', 'ignored', 'méthode « ' + name + ' » inconnue, seuil Default utilisé'); nm = 'Default'; }
+        else note('setAutoThreshold', 'ok', nm + (dark ? ' (objets clairs)' : ' (objets sombres)'));
+        pend = S('threshold', { method: 'ij_' + nm, objects: dark ? 'bright' : 'dark' }); return;
+      }
+      if (fn === 'setThreshold') {
+        var lo = num(a0), hi = num(a1); if (lo === null || hi === null) { note('setThreshold', 'ignored', 'bornes calculées'); return; }
+        if (lo <= 0) pend = S('threshold', { method: 'manual', value: hi, objects: 'dark' }); else pend = S('threshold', { method: 'manual', value: lo - 1, objects: 'bright' });
+        note('setThreshold', 'ok', lo + ' à ' + hi); return;
+      }
+      if (fn === 'roiManager' || fn === 'saveAs' || fn === 'exit') { note(fn, 'ok', 'sans effet sur le pipeline (sorties gérées par LUMEN)'); return; }
+      if (fn === 'setMinAndMax') { note(fn, 'approx', 'affichage seulement, ignoré'); return; }
+    });
+    flushThr();
+    if (ctrl) rep.push({ cmd: 'boucles / conditions', status: 'approx', note: 'for, if, while, function ne se traduisent pas en étapes : pour les exécuter telles quelles, utilisez « Exécuter comme script »' });
+    if (!sawAnalyze) rep.push({ cmd: 'Analyze Particles...', status: 'approx', note: 'absent de la macro : ajoutez une étape d\'analyse' });
+    var bad = rep.filter(function (r) { return r.status === 'ignored'; }).length, ap = rep.filter(function (r) { return r.status === 'approx'; }).length;
+    return { steps: steps, scale: scale, report: rep, ignored: bad, approx: ap, exact: bad === 0 && ap === 0 };
+  }
+  return { parse: parse };
+})();
+function importIjm() {
+  X.textModal('Importer une macro ImageJ (.ijm) en étapes modifiables', '', function (t) {
+    var r = IJM.parse(t); if (r.steps.length < 2) throw new Error('Aucune commande ImageJ reconnue');
+    P.steps = r.steps; if (r.scale) P.scale = r.scale; renderSteps(); schedule();
+    var ico = { ok: '✅', approx: '🟡', ignored: '❌' };
+    setTimeout(function () { X.modal({ title: r.exact ? '✅ Macro importée à l\'identique' : (r.ignored ? '⚠️ Macro importée avec des commandes ignorées' : '🟡 Macro importée, avec approximations'), body: h('div', {}, h('p', { class: 'tip' }, r.report.length + ' commandes lues, ' + r.ignored + ' ignorée(s), ' + r.approx + ' approximative(s).'), h('div', { class: 'tw' }, h('table', {}, h('tbody', {}, r.report.map(function (q) { return h('tr', {}, h('td', {}, ico[q.status]), h('td', { style: 'text-align:left' }, q.cmd), h('td', { style: 'text-align:left;white-space:normal' }, q.note)); }))))), actions: r.exact ? [{ label: 'OK', primary: true }] : [{ label: '📜 Exécuter comme script', primary: true, fn: function () { loadScript('macro.ijm', t); } }, { label: 'Garder les étapes' }] }); }, 60);
+  }, 'Importer');
+}
+
 
 /* ================= historique annuler / rétablir ================= */
 function snap() { return JSON.stringify({ scale: P.scale, steps: P.steps }); }
@@ -7498,7 +7619,7 @@ X.menus([
     { label: '📏 Mesurer une distance', key: 'M', fn: function () { setTool('measure'); } }]; } },
   { label: 'Pipeline', items: function () { return [
     { head: 'Modèles' }, { label: 'Noyaux / cellules claires', fn: function () { loadPreset('nuclei'); } }, { label: '🔬 Compatibilité Fiji (identique à ImageJ)', fn: function () { loadPreset('fiji'); } }, { label: '🧠 StarDist : noyaux en fluorescence', fn: function () { loadPreset('stardist'); } }, { label: '🧠 StarDist : noyaux H&E', fn: function () { loadPreset('stardist_he'); } }, { label: 'Particules sombres', fn: function () { loadPreset('dark'); } }, { label: 'Fond très inégal (local)', fn: function () { loadPreset('uneven'); } }, { label: 'Pipeline vide', fn: function () { loadPreset('empty'); } }, { sep: 1 },
-    { label: 'Copier le pipeline (JSON)', fn: function () { X.copy(pipeJSON(), 'Pipeline'); } }, { label: 'Importer un pipeline…', fn: importPipe }]; } },
+    { label: 'Copier le pipeline (JSON)', fn: function () { X.copy(pipeJSON(), 'Pipeline'); } }, { label: 'Importer un pipeline…', fn: importPipe }, { label: '📥 Importer une macro ImageJ en étapes…', fn: importIjm }]; } },
   { label: 'Affichage', items: function () { return [
     { label: '◐ Thème clair / sombre', fn: function () { X.toggleTheme(); } }, { label: 'Numéros des particules', fn: function () { state.numbers = !state.numbers; draw(); }, check: function () { return state.numbers; } }]; } },
   { label: 'Moteur', items: function () { return [
@@ -7513,7 +7634,7 @@ X.onTheme = function () { renderHist(); renderAreaHist(); drawSweep(); draw(); }
 X.setTheme(X.store.get('theme', 'dark')); X.missions.render(); $('#tabbtn-mis').textContent = '🏆 ' + X.missions.count() + '/' + X.missions.total;
 setTool('pan'); setEngine('js'); renderSteps(); renderImages(); commit(); refresh();
 toolHint(); setTimeout(function () { if (!new URLSearchParams(location.search).toString()) welcome(false); }, 600);
-window.LUMEN = { presets: PRESETS, ijm: function (st) { return IO.ijmPipeline(st, 'test', null); }, welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
+window.LUMEN = { parseIjm: IJM.parse, presets: PRESETS, ijm: function (st) { return IO.ijmPipeline(st, 'test', null); }, welcome: welcome, state: state, runJS: runJS, execute: execute, P: function () { return P; }, res: function () { return res; }, loadDemo: loadDemo, loadRealDemo: loadRealDemo, loadSet: loadSet, pipeId: pipeId, toTable: toTable, pipeJSON: pipeJSON, sanitize: sanitize, useEngine: useEngine, runSweep: runSweep, runBatch: runBatch, matchClicks: matchClicks, checklist: checklist, reportMD: reportMD, startTour: startTour, showCompare: showCompare, addFiles: addFiles, refresh: refresh, cur: cur, makeDemo: makeDemo };
 })();
 
 </script>
