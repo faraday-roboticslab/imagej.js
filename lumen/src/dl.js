@@ -25,7 +25,13 @@ var sess = {};
 O.sdSession = function (kind, onProgress) {
   if (!sess[kind]) sess[kind] = (async function () {
     var ort = await O.loadORT(), M = O.SD[kind], urls = (HTTP ? [new URL(M.file, location.href).href] : []).concat([GH + M.file]), buf = null, err;
-    for (var i = 0; i < urls.length && !buf; i++) { try { if (onProgress) onProgress('Téléchargement du modèle StarDist (5,7 Mo)…'); var r = await fetch(urls[i]); if (!r.ok) throw new Error('HTTP ' + r.status); var b = await r.arrayBuffer(); if (b.byteLength < 1e6) throw new Error('fichier incomplet'); buf = b; } catch (e) { err = e; } }
+    var get = async function (u) { var r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); var b = await r.arrayBuffer(); if (b.byteLength < 1e6) throw new Error('fichier incomplet'); return b; };
+    if (onProgress) onProgress('Téléchargement du modèle StarDist (5,7 Mo)…');
+    if (HTTP) { try { buf = await get(urls[0]); } catch (e) { err = e; } }
+    if (!buf) { /* variante encodée en JavaScript (hébergements qui ne servent pas les .onnx) */
+      try { await loadScript(new URL(M.file + '.js', location.href).href); var b64 = window.LX_SD && window.LX_SD[kind]; if (b64) { var bin = atob(b64), u8 = new Uint8Array(bin.length); for (var q = 0; q < bin.length; q++) u8[q] = bin.charCodeAt(q); buf = u8.buffer; window.LX_SD[kind] = null; } } catch (e) { err = e; }
+    }
+    if (!buf) { try { buf = await get(GH + M.file); } catch (e) { err = e; } }
     if (!buf) throw new Error('Modèle StarDist inaccessible (' + (err && err.message) + ')');
     if (onProgress) onProgress('Initialisation du réseau…');
     return ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'] });
