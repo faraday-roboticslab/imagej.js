@@ -42,11 +42,16 @@ var V3_FS = '#version 300 es\nprecision highp float;precision highp sampler3D;in
   'for(int i=0;i<N;i++){vec3 q=ro+d*(a+(float(i)+.5)*dt);float v=texture(vol,q/half_*.5+.5).r;if(mode==1){mx=max(mx,v);}else{float s=smoothstep(thr,thr+.18,v)*opac*dt*90.;s=clamp(s,0.,1.);float depth=1.-.45*float(i)/float(N);col+=(1.-al)*s*cmap(v)*depth;al+=(1.-al)*s;if(al>.985)break;}}\n' +
   'if(mode==1){float g=pow(max(0.,(mx-thr*.5)/(1.-thr*.5)),.7);o=vec4(cmap(g)*g*1.3,1.);}else o=vec4(col,1.);}';
 function view3D() {
-  var img = cur(); if (!img || !img.stack || img.stack.meta.nz < 2) { toast('Ouvrez une pile avec plusieurs plans Z'); return; }
+  var img = cur();
+  if (!img || !img.stack || img.stack.meta.nz < 2) {
+    X.modal({ title: '🧊 Rendu 3D', body: h('div', {}, h('p', {}, 'Le rendu 3D a besoin d\'une pile : une image à plusieurs plans Z (TIFF multi-plans, OME-TIFF, CZI, LIF, ND2).' + (img ? ' L\'image ouverte, « ' + img.name + ' », n\'a qu\'un seul plan.' : '')), h('p', { class: 'tip' }, 'Pour essayer tout de suite, chargez la pile de démonstration : de vrais noyaux en 3D (31 plans).')),
+      actions: [{ label: '🧊 Charger la pile 3D de démo', primary: true, fn: function () { loadDemo3D(); } }, { label: 'Fermer' }] });
+    return;
+  }
   var M = img.stack.meta, pl = img.plane || { z: 0, t: 0, c: 0 }, r = img.stack.r, ds = Math.max(1, Math.ceil(Math.max(img.w, img.h) / 256)), w = Math.floor(img.w / ds), hh = Math.floor(img.h / ds), zs = Math.max(1, Math.ceil(M.nz / 256)), nz = Math.floor(M.nz / zs);
   var zr = (M.zstep && P.scale ? M.zstep * P.scale.ppu : 1) * zs / ds, vol = new Uint8Array(w * hh * nz), lo = r.dmin != null ? r.dmin : 0, kk = 255 / Math.max(1e-9, (r.dmax != null ? r.dmax : 255) - lo);
   for (var z = 0; z < nz; z++) { var fr = img.stack.frames[planeIndex(M, z * zs, pl.t, pl.c)]; for (var y = 0; y < hh; y++) for (var x = 0; x < w; x++) { var si = (y * ds) * img.w + x * ds, v = fr.raw ? (fr.raw[si] - lo) * kk : fr.rgba[si * 4]; vol[(z * hh + y) * w + x] = v < 0 ? 0 : v > 255 ? 255 : v; } }
-  var SZ = 640, cv = h('canvas', { width: SZ, height: SZ, style: 'width:100%;max-width:600px;display:block;margin:0 auto;background:#000;border-radius:10px;cursor:grab;touch-action:none' });
+  var SZ = 640, cv = h('canvas', { width: SZ, height: SZ, style: 'width:min(100%,600px,50vh);aspect-ratio:1;display:block;margin:0 auto;background:#000;border-radius:10px;cursor:grab;touch-action:none' });
   var hsV = new Uint32Array(256); for (var qi = 0; qi < vol.length; qi += 3) hsV[vol[qi]]++;
   var st = { a: 0.6, b: 0.35, zoom: 1, mode: 0, thr: Math.max(0.05, Math.min(0.8, C.otsu(hsV) / 255 * 0.9)), opac: 0.6 }, gl = null, prog, U = {};
   try { gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false }); } catch (e) { gl = null; }
@@ -109,3 +114,9 @@ function cellposeHelp() {
     actions: [{ label: 'Copier les commandes', primary: true, fn: function () { X.copy(cmd, 'Commandes'); return false; } }, { label: 'Fermer' }] });
 }
 window.LX3.importGeoJSON = importGeoJSON; window.LX3.geoAsReference = geoAsReference; window.LX3.geoMeasure = geoMeasure; window.LX3.view3D = view3D; window.LX3.cellposeHelp = cellposeHelp;
+function loadDemo3D() {
+  var bin = Uint8Array.from(atob(REAL3D), function (c) { return c.charCodeAt(0); });
+  P.steps = [S('channel'), S('threshold'), S('analyze')]; renderSteps();
+  return addFiles([new File([bin], 'demo_noyaux_3D.tif', { type: 'image/tiff' })]).then(function () { toast('Pile 3D réelle : 31 plans de noyaux'); setTimeout(view3D, 300); });
+}
+window.LX3.loadDemo3D = loadDemo3D;

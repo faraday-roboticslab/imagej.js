@@ -245,6 +245,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <button data-view="mask" title="Masque binaire (3)">Masque</button>
     <button data-view="overlay" class="on" title="Contours et numéros (4)">Analyse</button>
    </div>
+   <button id="b3D" title="Rendu 3D volumétrique de la pile (plusieurs plans Z)">🧊 3D</button>
    <button id="bFit" title="Ajuster (F)">⤢</button><button id="bZ1" title="100 % (0)">1:1</button>
    <button id="bUndo" class="ghost" title="Annuler (Ctrl+Z)">Annuler</button><button id="bRedo" class="ghost" title="Rétablir (Ctrl+Y)">Rétablir</button>
    <span class="sp"></span><span id="scaleInfo" class="mono mute"></span>
@@ -256,7 +257,7 @@ tbody tr{cursor:pointer}td:first-child,th:first-child{text-align:left}
     <svg class="lumi"><use href="#lumi"/></svg>
     <h1>Mesurez. Comptez. Reproduisez.</h1>
     <p>Le labo d'analyse d'images qui tient dans un onglet. Vos images restent sur votre machine, chaque étape est consignée, et le paragraphe « Méthodes » s'écrit tout seul.</p>
-    <div class="row" style="justify-content:center"><button class="pri big" id="bHeroTour">✨ Visite guidée (2 min)</button><button class="big" id="bHeroDemo">🧫 Image de démo</button><button class="big" id="bHeroOpen">📂 Ouvrir mes images</button></div>
+    <div class="row" style="justify-content:center"><button class="pri big" id="bHeroTour">✨ Visite guidée (2 min)</button><button class="big" id="bHeroDemo">🧫 Image de démo</button><button class="big" id="bHero3D">🧊 Démo 3D</button><button class="big" id="bHeroOpen">📂 Ouvrir mes images</button></div>
     <div class="feats"><span class="chip">🧠 StarDist intégré</span><span class="chip">🔬 TIFF, CZI, LIF, ND2, lames entières</span><span class="chip">🧊 Rendu 3D volumétrique</span><span class="chip">🛰️ Suivi temporel</span><span class="chip">🐍 Moteur Python optionnel</span><span class="chip">✅ 10 bonnes pratiques intégrées</span><span class="chip">🧩 Plugins et ONNX</span><span class="chip">📦 Export QuPath · Fiji · CellProfiler</span><span class="chip">🏆 Missions</span></div>
     <div id="heroDrop" role="button" tabindex="0"><div class="ic">⬇️</div><b>Glissez-déposez vos images ici</b><span>ou cliquez pour parcourir · TIFF, CZI, LIF, ND2, SVS, PNG, JPG · 100 % local, rien n'est envoyé</span></div>
     <button class="ghost" id="bHeroCmp">Comment LUMEN se compare à Fiji, CellProfiler, QuPath… →</button>
