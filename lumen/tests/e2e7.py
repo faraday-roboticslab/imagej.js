@@ -18,7 +18,7 @@ async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox']); pg=await (await b.new_context(viewport={'width':1500,'height':900})).new_page(); errs=[]
         pg.on('pageerror',lambda e:errs.append(str(e)))
-        await pg.goto('file://../index.html'); await pg.wait_for_timeout(400)
+        await pg.goto('file://'+__import__('os').path.abspath(__import__('os').path.join(__import__('os').path.dirname(__file__),'../index.html'))+''); await pg.wait_for_timeout(400)
         for d,n in SETS:
             gt=tifffile.imread(f'{B}{d}/label masks/{n}.tif'); ids=[i for i in np.unique(gt) if i]; cen=np.array(ndi.center_of_mass(gt>0,gt,ids))
             for kind in ['images_16bit','images_8bit_raw']:

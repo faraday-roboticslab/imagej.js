@@ -7,13 +7,14 @@ Page autonome : `lumen/index.html` (un seul fichier). Après déploiement : `htt
 ## Ce que LUMEN ajoute à ImageJ.JS
 | Domaine | Contenu |
 |---|---|
-| Formats | TIFF 8, 16, 32 bits (flottant, big-endian), OME-TIFF, piles ImageJ Z/T/C, échelle et pas en Z lus dans le fichier, OME-Zarr v2 (sans compression, zlib, gzip), PNG/JPG/WebP |
+| Formats | TIFF 8, 16, 32 bits (flottant, big-endian, LZW, deflate, zstd), OME-TIFF, piles ImageJ Z/T/C, Zeiss CZI, Leica LIF, Nikon ND2 (lecture native), OME-Zarr v2 et v3 (Blosc, zstd, lz4, sharding), PNG/JPG/WebP |
+| Lames entières | SVS (JPEG RVB Aperio), TIFF pyramidal, OME-TIFF SubIFD, OME-Zarr multiéchelle : visionneuse tuilée, extraction de la vue, comptage sur toute la lame, export CSV + GeoJSON QuPath |
 | 3D et temps | navigation Z/T/C, projections, comptage par plan, objets 3D par composantes connexes (6 ou 26 voisins) |
 | Calcul | moteur JavaScript instantané ou Python (NumPy, SciPy, scikit-image via Pyodide), résultats voisins |
 | Extensibilité | plugins JavaScript (Worker isolé), étape Python personnalisée, segmentation par modèle ONNX local |
 | Interopérabilité | pack ZIP : GeoJSON (QuPath), macros ROI et pipeline (Fiji), CSV CellProfiler, étiquettes TIFF (napari), script Python autonome |
 | Partage | `?pipeline=<lz>` et `?open=<url>` (image ou `.zarr`), macro ImageJ installée dans ImageJ.JS par `?install-macro=` |
-| API | `window.LumenAPI` (viewImage, getImage, setPipeline, run, getResults, getLabels, addPlugin, ijMacro) et service ImJoy RPC dans un iframe |
+| API | `window.LumenAPI` (viewImage, openUrl, listImages, getImage, setPipeline, run, getResults, getLabels, addPlugin, ijMacro, getMethods) et service ImJoy RPC dans un iframe, éprouvé depuis imjoy-core |
 | Hors ligne | service worker : application et bibliothèques CDN mémorisées après la première utilisation |
 
 ## Lien avec ImageJ.JS
@@ -21,18 +22,37 @@ Menu Fichier > « Rejouer dans ImageJ.JS (macro) » : ouvre `../?install-macro=.
 
 ## Développement
 ```bash
-cd lumen/src && node build.js        # produit lumen/index.html
+cd lumen/src && node build.js        # produit lumen/index.html (LUMEN_ARTIFACT=1 produit aussi lumen.html)
 cd lumen/tests && python3 make_fixtures.py && node test.js && node testio.js && node test3d.js
+python3 fixtures/make_blosc.py && node testcodecs.js          # Blosc / zstd / lz4 / zlib contre numcodecs
+sh fixtures/fetch_real_data.sh                                 # vrais fichiers CZI, LIF, ND2, SVS, DAPI 16 bits
+python3 fixtures/make_format_refs.py && node testformats.js    # CZI / LIF / ND2 contre aicspylibczi, readlif, nd2
+python3 fixtures/make_wsi.py && node testwsi.js                # lames pyramidales
+python3 fixtures/make_zarr3.py && node testzarr3.js            # OME-Zarr v2 / v3 / sharding
+sh interop/run.sh                                              # pack exporté rejoué dans ImageJ et QuPath réels (Xvfb)
 ```
-`testzarr.js` attend un serveur statique (avec CORS) sur `tests/` : `cd /tmp/fx/zarrs && python3 -m http.server 8777`.
-Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX, le pack d'export, les liens et le mode hors ligne.
+Les scripts `e2e*.py` (Playwright) couvrent l'interface, le moteur Python, ONNX, le pack d'export, les liens, le mode hors ligne, les formats natifs, la visionneuse de lames et l'hôte ImJoy (`e2e11.py`, servir `lumen/` et `imjoy-core/dist` sur le port 8788).
+
+## Validation (v0.5)
+| Contrôle | Résultat |
+|---|---|
+| CZI (7 fichiers dont mosaïques, 3 scènes, zstd0, zstd1) vs aicspylibczi / pylibCZIrw | 0 pixel différent |
+| LIF (7 séries : xyzt, xz, xzy, balayages lambda) vs readlif | 0 pixel différent, échelle identique |
+| ND2 réel (T3 Z10 C2) vs nd2 | 0 pixel différent, 0,168 µm/px et pas Z 0,5 µm identiques |
+| Blosc / zstd / lz4 / zlib : 132 cas numcodecs | 132 / 132 |
+| OME-Zarr v2 Blosc, v3 Blosc, v3 sharding, v3 zstd | 0 pixel différent |
+| Lames : OME-TIFF deflate + prédicteur, LZW, zstd | 0 pixel différent aux niveaux 0 et 2 |
+| Lames JPEG : small.svs réelle (OpenSlide) / SVS JPEG RVB | écart moyen 0,0 / 1,8 niveau de gris |
+| Comptage sur lame (36 vraies images DAPI, 2 656 noyaux annotés) | F1 0,65 avec seuil par tuile |
+| Pack exporté rejoué dans ImageJ et QuPath 0.6 | 44 / 44 objets, aires identiques, intensité 16 bits identique (écart 2e-6) |
+| Hôte imjoy-core 0.14 | viewImage, setPipeline, run, getResults, getLabels, getImage, ndarray : OK |
 
 ## Limites connues
-- Zarr compressé avec **Blosc** (le défaut de nombreux exports) : non lu, réexportez sans compression ou en zlib.
-- Formats CZI, LIF, ND2 et lames entières pyramidales : conversion préalable (Bio-Formats, QuPath).
+- CZI compressé en JPEG-XR et ND2 ancien (JPEG 2000) : conversion Bio-Formats nécessaire (message explicite).
+- SVS en JPEG 2000 (Aperio 33003/33005), MRXS, VSI : non lus, conversion en TIFF pyramidal.
+- Le comptage sur lame applique le pipeline par tuiles de 1024 px : les objets plus grands que la marge de 64 px peuvent être coupés.
+- Plus de 150 formats de Bio-Formats : non couverts, seuls CZI, LIF, ND2 et les TIFF/Zarr le sont nativement.
 - Les modèles ONNX sont seuillés sur une carte de probabilité ; Cellpose et StarDist complets exigent leur post-traitement.
-- Imports GeoJSON dans QuPath et macros dans Fiji : générés selon les formats documentés, **non testés** dans ces logiciels.
-- Pont ImJoy : la poignée de main (`initialized`) est émise, mais le service n'a pas été éprouvé contre un hôte ImJoy complet.
 - Le service worker, le déploiement webpack et le CI n'ont pas été exécutés sur GitHub Pages / Actions.
 
 ## Données réelles (v0.4)

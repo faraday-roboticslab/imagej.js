@@ -21,7 +21,7 @@ async def main():
                 await r.fulfill(path=f, content_type=ct, headers={'access-control-allow-origin':'*'})
             else: await r.abort()
         await pg.route('https://cdn.jsdelivr.net/pyodide/**', route); await pg.route('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/**', route)
-        await pg.goto('file:///home/claude/imagej.js/lumen/index.html'); await pg.wait_for_timeout(500)
+        await pg.goto('file://'+__import__('os').path.abspath(__import__('os').path.join(__import__('os').path.dirname(__file__),'../index.html'))+''); await pg.wait_for_timeout(500)
         await pg.click('#bHeroDemo'); await pg.wait_for_timeout(1500)
         print('demo JS', await pg.evaluate("()=>LUMEN.res().particles.summary.count"))
         # 32 bits

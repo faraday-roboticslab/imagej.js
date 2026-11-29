@@ -66,7 +66,7 @@ function renderStack() {
   slider('Profondeur Z', 'z', M.nz); slider('Temps T', 't', M.nt); slider('Canal C', 'c', M.nc);
   if (M.nz > 1) box.append(h('label', {}, 'Projection sur Z'), h('select', { onchange: function () { pl.proj = this.value; setPlane(img, pl.z, pl.t, pl.c, pl.proj); } }, [['none', 'Aucune (plan seul)'], ['max', 'Intensité maximale'], ['mean', 'Moyenne']].map(function (o) { return h('option', { value: o[0], selected: pl.proj === o[0] }, o[1]); })));
   box.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: stackCounts }, '🔢 Compter chaque plan'), M.nz > 1 ? h('button', { class: 'sm', onclick: analyze3D }, '🧊 Analyse 3D') : null));
-  box.append(h('div', { class: 'tip' }, 'Origine des dimensions : ' + (M.source === 'ome' ? 'OME-TIFF' : M.source === 'imagej' ? 'ImageJ' : 'à déduire du fichier (toutes les pages traitées comme des plans Z)') + (M.pixel ? ' · 1 px = ' + (1 / M.pixel.ppu).toPrecision(4) + ' ' + M.pixel.unit : '') + (M.zstep ? ' · pas en Z : ' + M.zstep : '') + '.'));
+  box.append(h('div', { class: 'tip' }, 'Origine des dimensions : ' + (M.source === 'ome' ? 'OME-TIFF' : M.source === 'imagej' ? 'ImageJ' : M.source === 'czi' ? 'Zeiss CZI' + (M.channels ? ' (canaux : ' + M.channels.join(', ') + ')' : '') : M.source === 'lif' ? 'Leica LIF' + (M.extraDims && M.extraDims.length ? ' (axe T = ' + M.extraDims.join(' × ') + ')' : '') : M.source === 'nd2' ? 'Nikon ND2 (boucles ' + (M.loops || '–') + ')' : /zarr/.test(M.source) ? 'OME-Zarr' : 'à déduire du fichier (toutes les pages traitées comme des plans Z)') + (M.pixel ? ' · 1 px = ' + (1 / M.pixel.ppu).toPrecision(4) + ' ' + M.pixel.unit : '') + (M.zstep ? ' · pas en Z : ' + M.zstep : '') + '.'));
 }
 function sparkline(vals, labels) {
   var cv = h('canvas', { width: 560, height: 150, style: 'width:100%;max-width:560px' }), g = cv.getContext('2d'), W = 560, H = 150, mx = Math.max.apply(null, vals.concat([1])), L = 36, B = 22;
@@ -131,7 +131,9 @@ async function addFiles(files) {
     try {
       var tiff = /\.tiff?$/i.test(f.name) || /\.ome\.tiff?$/i.test(f.name) || f.type === 'image/tiff';
       if (/\.onnx$/i.test(f.name)) { await loadOnnx(f); continue; }
-      if (/\.(czi|lif|nd2|oib|oif|lsm|vsi|svs|ndpi|scn|mrxs)$/i.test(f.name)) { bioFormats(f.name); continue; }
+      if (/\.(czi|lif|nd2)$/i.test(f.name)) { n += await openNative(f); continue; }
+      if (/\.(svs|ndpi|scn|bif|qptiff)$/i.test(f.name) || (tiff && (f.size > 60e6))) { if (await maybeSlide(f)) continue; }
+      if (/\.(oib|oif|lsm|vsi|mrxs|ims|lei|zvi)$/i.test(f.name)) { bioFormats(f.name); continue; }
       if (/\.js$/i.test(f.name)) { var src = await f.text(); await addPlugin(src, true); continue; }
       if (tiff) addFromTiff(f.name, IO.readTiff(await f.arrayBuffer(), {}));
       else { var im = await decodeBitmap(f); addImage(f.name, im.w, im.h, im.rgba, { jpeg: /\.jpe?g$/i.test(f.name) || f.type === 'image/jpeg' }); }
@@ -144,11 +146,11 @@ async function addFiles(files) {
 /* ---- passerelle Bio-Formats ---- */
 function bioFormats(name) {
   var cmd = 'bfconvert -compression Uncompressed "' + (name || 'mon_fichier.czi') + '" "converti.ome.tiff"';
-  X.modal({ title: 'Formats propriétaires (CZI, LIF, ND2, lames entières…)', body: h('div', {},
-    h('p', {}, 'LUMEN lit nativement les TIFF et OME-TIFF (8, 16, 32 bits, piles Z/T/C, échelle). Les formats fermés se lisent avec Bio-Formats, la bibliothèque de référence. Convertissez d\'abord le fichier, puis déposez le résultat ici :'),
+  X.modal({ title: 'Autres formats propriétaires (OIB, LSM, VSI, MRXS…)', body: h('div', {},
+    h('p', {}, 'LUMEN lit nativement TIFF, OME-TIFF, OME-Zarr, Zeiss CZI (non compressé et zstd), Leica LIF, Nikon ND2 (v3) et les lames SVS / TIFF pyramidal. Pour les autres formats fermés, ou un CZI compressé en JPEG-XR, convertissez d\'abord avec Bio-Formats, puis déposez le résultat ici :'),
     h('div', { class: 'alert ok' }, h('span', {}, '1️⃣'), h('span', {}, h('b', {}, 'Fiji : '), 'Fichier > Ouvrir (Bio-Formats), puis Fichier > Enregistrer sous > OME-TIFF.')),
     h('div', { class: 'alert ok' }, h('span', {}, '2️⃣'), h('span', {}, h('b', {}, 'Ligne de commande (outils Bio-Formats) : '), h('code', {}, cmd))),
-    h('p', { class: 'tip' }, 'Les lames entières pyramidales (SVS, NDPI, MRXS…) dépassent ce qu\'un onglet de navigateur peut charger : travaillez sur des régions exportées depuis QuPath, puis rapatriez les résultats avec le fichier GeoJSON du pack d\'export. Cette passerelle de conversion n\'a pas été testée sur vos fichiers.')),
+    h('p', { class: 'tip' }, 'Les lames entières SVS et TIFF pyramidal s\'ouvrent directement (Fichier > Ouvrir une lame entière). MRXS et VSI : convertissez-les en TIFF pyramidal avec QuPath ou vips.')),
     actions: [{ label: 'Copier la commande', primary: true, fn: function () { X.copy(cmd, 'Commande bfconvert'); return false; } }, { label: 'Fermer' }] });
 }
 
@@ -213,7 +215,7 @@ async function exportPack() {
   files.push({ name: 'cellprofiler_objets.csv', data: enc(IO.cpTable([{ name: dname(state.cur), rows: rows, maxv: img.raw ? img.maxv : 0, minv: img.minv || 0 }])) });
   files.push({ name: 'etiquettes.tif', data: IO.writeTiff([u16], w, ht, ropt) });
   files.push({ name: 'masque.tif', data: IO.writeTiff([m8], w, ht, ropt) });
-  files.push({ name: 'qupath_objets.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px')) });
+  files.push({ name: 'qupath_objets.geojson', data: enc(IO.geojson(rings, rows, base, P.scale ? P.scale.ppu : 0, P.scale ? P.scale.unit : 'px', img.kint, img.minv)) });
   files.push({ name: 'fiji_rois.ijm', data: enc(IO.ijmRois(rings, rows, img.name)) });
   files.push({ name: 'fiji_pipeline.ijm', data: enc(IO.ijmPipeline(P.steps, pipeId(), P.scale)) });
   files.push({ name: 'lumen_pipeline.py', data: enc(IO.pyScript(P.steps, pipeId(), P.scale, window.LX_PYSRC)) });
@@ -242,7 +244,7 @@ function readme(base) {
 function interopModal() {
   X.modal({ title: '🔌 Interopérabilité', body: h('div', {},
     h('p', {}, 'LUMEN s\'insère dans la chaîne d\'outils existante au lieu de la remplacer :'),
-    h('div', { class: 'alert ok' }, h('span', {}, '⬇️'), h('span', {}, h('b', {}, 'Entrées : '), 'TIFF 8/16/32 bits, OME-TIFF, piles ImageJ (échelle et pas Z lus dans le fichier), PNG/JPG/WebP, modèles ONNX, plugins JavaScript. CZI/LIF/ND2 via conversion Bio-Formats.')),
+    h('div', { class: 'alert ok' }, h('span', {}, '⬇️'), h('span', {}, h('b', {}, 'Entrées : '), 'TIFF 8/16/32 bits, OME-TIFF, piles ImageJ (échelle et pas Z lus dans le fichier), PNG/JPG/WebP, Zeiss CZI, Leica LIF, Nikon ND2 (lecture native), lames entières SVS / TIFF pyramidal / OME-Zarr multiéchelle, OME-Zarr v2 et v3 (Blosc, zstd, sharding), modèles ONNX, plugins JavaScript.')),
     h('div', { class: 'alert ok' }, h('span', {}, '⬆️'), h('span', {}, h('b', {}, 'Sorties (pack ZIP) : '), 'GeoJSON pour QuPath, macros ROI et pipeline pour Fiji, CSV CellProfiler, étiquettes TIFF pour napari, script Python autonome.')),
     h('div', { class: 'alert warn' }, h('span', {}, '⚠️'), h('span', {}, 'Cellpose et StarDist complets exigent leur post-traitement : LUMEN seuille la carte de probabilité d\'un modèle ONNX, sans reconstruire les instances comme ces outils.'))),
     actions: [{ label: '📦 Exporter le pack', primary: true, fn: exportPack }, { label: '🔄 Formats propriétaires', fn: function () { bioFormats(); } }, { label: 'Fermer' }] });

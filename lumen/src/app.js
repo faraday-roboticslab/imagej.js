@@ -706,12 +706,15 @@ var CMP = {
     ['Images 16 bits natives (plage et unités d\'origine)', [Y, Y, Y, Y, Y, Y, Y]],
     ['Images 32 bits en virgule flottante', [Y, Y, Y, Y, Y, Y, Y]],
     ['Validé sur de vraies images de microscopie', [Y, M, Y, Y, Y, Y, Y]],
-    ['g', 'Ce que LUMEN ne fait pas (encore)'],
-    ['Formats Bio-Formats (CZI, LIF, ND2…)', [Y, M, Y, Y, M, M, M]],
+    ['g', 'Formats et échelle'],
+    ['Zeiss CZI, Leica LIF, Nikon ND2 natifs', [Y, M, Y, Y, M, M, Y]],
+    ['OME-Zarr v2 et v3 (Blosc, zstd, sharding)', [M, M, M, Y, Y, M, Y]],
+    ['Lames entières (SVS, TIFF pyramidal, OME-Zarr)', [M, N, N, Y, M, N, Y]],
+    ['Plus de 150 formats (Bio-Formats complet)', [Y, M, Y, Y, M, M, N]],
+    ['g', 'Écosystème'],
     ['Écosystème de plugins', [Y, M, M, Y, Y, M, M]],
     ['Segmentation par apprentissage profond', [M, N, M, Y, Y, Y, M]],
-    ['3D et séries temporelles', [Y, M, Y, N, Y, Y, M]],
-    ['Lames entières (pyramidales)', [M, N, N, Y, M, N, N]]
+    ['3D et séries temporelles', [Y, M, Y, N, Y, Y, M]]
   ]
 };
 function cmpTable() {
@@ -725,7 +728,7 @@ function cmpTable() {
     tb.append(tr);
   });
   t.append(tb);
-  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN, 🟡 signifie : TIFF/OME-TIFF direct et conversion Bio-Formats guidée pour les formats fermés ; plugins JavaScript, étapes Python, modèles ONNX et exports vers QuPath, Fiji, CellProfiler, napari ; piles Z/T/C avec analyse 3D par composantes connexes (sans suivi d\'objets ni lames entières). LUMEN n\'est pas un remplaçant de Fiji : il vise la mesure reproductible, rapide à prendre en main, et se branche sur vos outils.'));
+  var wrap = h('div', {}, t, h('div', { class: 'tip', style: 'margin-top:10px' }, '✅ oui · 🟡 partiel ou via extension · ❌ non. Évaluation établie à partir de la documentation publique de chaque outil. Pour LUMEN : CZI (non compressé et zstd ; JPEG-XR via conversion), LIF, ND2 v3 et lames JPEG/LZW/deflate/zstd sont lus nativement et vérifiés contre les lecteurs de référence (aicspylibczi, readlif, nd2, OpenSlide). Les exports ROI et GeoJSON redonnent les mêmes aires et intensités 16 bits dans ImageJ et QuPath réels. 🟡 restants : plugins JavaScript / Python / ONNX sans catalogue, apprentissage profond via vos modèles ONNX, 3D par composantes connexes sans suivi d\'objets.'));
   return wrap;
 }
 function showCompare() { X.modal({ title: 'LUMEN face à l\'existant', body: cmpTable(), wide: true, actions: [{ label: 'Fermer', primary: true }] }); }
@@ -753,7 +756,7 @@ $('#engBadge').onclick = engineModal;
 /* ================= onglets, interactions ================= */
 function showTab(t) { $$('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); }); $$('.pane').forEach(function (p) { p.classList.toggle('on', p.id === 'tab-' + t); }); }
 $$('#tabs button').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
-function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
+function openFiles() { var inp = $('#file'); if (!inp) { inp = h('input', { type: 'file', id: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.czi,.lif,.nd2,.svs,.ndpi,.scn,.qptiff,.onnx,.js', style: 'display:none', onchange: function () { var fl = Array.prototype.slice.call(this.files); this.value = ''; addFiles(fl); } }); document.body.append(inp); } inp.click(); }
 $('#drop').onclick = openFiles; $('#bHeroOpen').onclick = openFiles; $('#bHeroDemo').onclick = loadDemo; $('#bHeroCmp').onclick = showCompare;
 ['dragover', 'dragenter'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.add('over'); }); });
 ['dragleave', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); $('#drop').classList.remove('over'); if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) addFiles(Array.prototype.slice.call(e.dataTransfer.files)); }); });
@@ -870,13 +873,13 @@ function shortcuts() {
   var t = h('table', {}); rows.forEach(function (r) { t.append(h('tr', {}, h('td', {}, h('span', { class: 'kbd' }, r[0])), h('td', { style: 'text-align:left' }, r[1]))); });
   X.modal({ title: 'Raccourcis clavier', body: t, actions: [{ label: 'Fermer', primary: true }] });
 }
-function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle.'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
+function about() { X.modal({ title: 'À propos de LUMEN', body: h('div', {}, h('p', {}, 'LUMEN v' + C.VERSION + ' · Faraday Lab. Analyse d\'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.'), h('p', {}, 'Tout est local. Aucune image n\'est envoyée. Le moteur Python optionnel charge ses bibliothèques depuis un CDN public, puis calcule sur votre machine.'), h('p', { class: 'tip' }, 'Image réelle 16 bits : Mahbod et al., Diagnostics 2021, 11(6):967 (jeu BitDepth_NucSeg, licence Apache 2.0), recadrage 320 x 320 px. Validation de rigueur : 6 images DAPI de 4 grossissements comparées à l\'annotation manuelle. Décodeurs zstd : fzstd (MIT).'), h('p', { class: 'tip' }, 'Version en développement : validez toujours vos résultats sur vos propres données.')), actions: [{ label: 'Fermer', primary: true }] }); }
 X.menus([
   { label: 'Fichier', items: function () { return [
     { label: '📂 Ouvrir des images…', fn: openFiles }, { label: '🧫 Image de démo', fn: loadDemo }, { label: '🔬 Image réelle 16 bits (DAPI)', fn: loadRealDemo }, { label: '🧪 Jeu d\'exemple (4 images pour le lot)', fn: loadSet }, { sep: 1 },
     { label: 'Copier les particules (TSV)', fn: function () { copyParticles('\t', 'TSV'); } }, { label: 'Copier les particules (CSV)', fn: function () { copyParticles(',', 'CSV'); } },
     { label: 'Copier les résultats du lot', fn: function () { if (state.batch) X.copy(toTable(state.batch, '\t')); else toast('Lancez d\'abord le lot'); } }, { sep: 1 },
-    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🔄 Ouvrir CZI, LIF, ND2…', fn: function () { bioFormats(); } }, { sep: 1 },
+    { label: '🌐 Ouvrir une URL (image, OME-Zarr)…', fn: openUrlModal }, { label: '📦 Exporter le pack d\'interopérabilité (ZIP)…', fn: exportPack }, { label: STANDALONE ? '↗ Rejouer dans ImageJ.JS (macro)' : '📋 Copier la macro ImageJ', fn: openInImageJS }, { label: '🔗 Copier le lien de partage du pipeline', fn: copyShare, disabled: function () { return !STANDALONE; } }, { label: '🔌 Interopérabilité…', fn: interopModal }, { label: '🗺️ Ouvrir une lame entière…', fn: openSlideFile }, { label: '🔄 Autres formats (Bio-Formats)…', fn: function () { bioFormats(); } }, { sep: 1 },
     { label: '📄 Rapport reproductible…', fn: function () { $('#bReport').click(); } }] ; } },
   { label: 'Édition', items: function () { return [
     { label: '↶ Annuler', key: 'Ctrl+Z', fn: function () { goHist(-1); }, disabled: function () { return hIdx <= 0; } }, { label: '↷ Rétablir', key: 'Ctrl+Y', fn: function () { goHist(1); }, disabled: function () { return hIdx >= hist.length - 1; } }, { sep: 1 },

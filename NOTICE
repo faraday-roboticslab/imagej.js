@@ -1,7 +1,9 @@
 Ce dépôt est un fork de ImageJ.JS (https://github.com/imjoy-team/imagej.js), copyright ImJoy-Team, licence MIT (voir LICENSE).
 Le répertoire lumen/ est une addition de Faraday Lab, publiée sous la même licence MIT.
 
-Composants tiers embarqués dans lumen/ : UTIF.js (MIT, Photopea), pako (MIT et Zlib), lz-string (MIT).
+Composants tiers embarqués dans lumen/ : UTIF.js (MIT, Photopea), pako (MIT et Zlib), lz-string (MIT), fzstd (MIT, Arjun Barrett).
+Image de démonstration intégrée : BitDepth_NucSeg (Mahbod et al., Diagnostics 2021, 11(6):967), licence Apache 2.0.
+Données de test (non intégrées, téléchargées par tests/fixtures/fetch_real_data.sh) : fichiers d'essai de readlif (nimne/readlif), aicspylibczi (AllenCellModeling), pims_nd2 (soft-matter), openslide-python, BitDepth_NucSeg ; immunohistochemistry de scikit-image.
 Chargés à la demande depuis un CDN : Pyodide (MPL-2.0) avec NumPy, SciPy, scikit-image (BSD), ONNX Runtime Web (MIT), imjoy-rpc (MIT).
 Idées reprises d'ImageJ.JS : partage par paramètres d'URL (open, install-macro), service ImJoy RPC, lecture OME-Zarr, installation de macros par lien.
 ImageJ.JS repose sur CheerpJ (Leaning Technologies) : vérifiez ses conditions de licence avant tout usage commercial d'ImageJ.JS.

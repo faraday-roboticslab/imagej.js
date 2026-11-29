@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy scipy tifffile zarr numcodecs onnx onnxruntime pillow
+      - run: pip install numpy scipy tifffile zarr numcodecs onnx onnxruntime pillow imagecodecs scikit-image aicspylibczi readlif nd2 pylibCZIrw openslide-python openslide-bin
       - name: Build
         run: cd lumen/src && node build.js && git diff --exit-code ../index.html
       - name: Tests
@@ -27,3 +27,8 @@ jobs:
           node test3d.js
           (cd /tmp/fx/zarrs && python -m http.server 8777 &) ; sleep 2
           node testzarr.js
+          python fixtures/make_blosc.py && node testcodecs.js
+          sh fixtures/fetch_real_data.sh
+          python fixtures/make_format_refs.py && node testformats.js
+          python fixtures/make_wsi.py && node testwsi.js
+          python fixtures/make_zarr3.py && node testzarr3.js

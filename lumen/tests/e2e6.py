@@ -23,7 +23,7 @@ async def main():
                 await r.fulfill(path=f,content_type=ct,headers={'access-control-allow-origin':'*'})
             else: await r.abort()
         await pg.route('https://cdn.jsdelivr.net/pyodide/**',route)
-        await pg.goto('file:///home/claude/lumen/lumen.html'); await pg.wait_for_timeout(400)
+        await pg.goto('file://'+__import__('os').path.abspath(__import__('os').path.join(__import__('os').path.dirname(__file__),'../index.html'))+''); await pg.wait_for_timeout(400)
         b64=base64.b64encode(open('/tmp/real/img2d.tif','rb').read()).decode()
         await pg.evaluate("""async b=>{const bin=Uint8Array.from(atob(b),c=>c.charCodeAt(0));await LUMEN.addFiles([new File([bin],'dsb2018_nuclei_16bit.tif',{type:'image/tiff'})]);await new Promise(r=>setTimeout(r,1000))}""",b64)
         print('image',await pg.evaluate("()=>{const i=LUMEN.cur();return [i.bits,i.minv,i.maxv,i.satv,i.w,i.h]}"))

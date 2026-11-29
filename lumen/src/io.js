@@ -75,53 +75,103 @@ function zdtype(d) {
   var m = /^([<>|=])([uifb])(\d)$/.exec(d); if (!m) throw new Error('Type Zarr non pris en charge : ' + d);
   var le = m[1] !== '>', k = m[2], n = +m[3]; return { le: le, kind: k, n: n };
 }
-IO.readZarr = async function (url, opt) {
+/* Zarr v2 et v3 (OME-Zarr 0.4 et 0.5) : aucun, zlib, gzip, zstd, lz4, Blosc (tous codecs sauf snappy), sharding v3 */
+var ZV3T = { uint8: '|u1', int8: '|i1', uint16: '<u2', int16: '<i2', uint32: '<u4', int32: '<i4', float32: '<f4', float64: '<f8' };
+IO.zarrOpen = async function (url, opt) {
   opt = opt || {}; url = url.replace(/\/+$/, '');
-  var pako = root.pako, J = async function (p) { var r = await fetch(url + '/' + p); if (!r.ok) throw new Error('HTTP ' + r.status + ' pour ' + p); return r.json(); };
-  var attrs = await J('.zattrs'), ms = attrs.multiscales && attrs.multiscales[0]; if (!ms) throw new Error('Pas de multiscales : OME-Zarr v0.4 attendu');
-  var dsAll = ms.datasets, ds = dsAll[Math.min(opt.level || 0, dsAll.length - 1)], zarr = await J(ds.path + '/.zarray');
-  var nd = zarr.shape.length, axes = (ms.axes || []).map(function (a) { return a.name.toLowerCase(); }); if (axes.length !== nd) axes = ['t', 'c', 'z', 'y', 'x'].slice(5 - nd);
-  var ax = function (n) { return axes.indexOf(n); }, yi = ax('y'), xi = ax('x'); if (yi < 0 || xi < 0) throw new Error('Axes x et y introuvables');
-  var comp = zarr.compressor ? zarr.compressor.id : null; if (comp && comp !== 'zlib' && comp !== 'gzip') throw new Error('Compresseur Zarr « ' + comp + ' » non pris en charge (aucun, zlib et gzip le sont) : réexportez sans Blosc');
-  if (zarr.filters && zarr.filters.length) throw new Error('Filtres Zarr non pris en charge');
-  var dt = zdtype(zarr.dtype), sep = zarr.dimension_separator || '.', shape = zarr.shape, ch = zarr.chunks, W = shape[xi], H = shape[yi];
-  var size = function (n) { var i = ax(n); return i < 0 ? 1 : shape[i]; }, nz = size('z'), nt = size('t'), nc = size('c');
-  if (nz * nt * nc * W * H > (opt.maxPixels || 80e6)) throw new Error('Image trop volumineuse (' + nz * nt * nc + ' plans de ' + W + '×' + H + ') : choisissez un niveau de résolution plus bas');
-  var bytes = dt.n, chunkCache = {}, fill = zarr.fill_value == null || typeof zarr.fill_value === 'string' ? 0 : zarr.fill_value;
-  var getChunk = async function (idx) {
-    var key = idx.join(sep); if (chunkCache[key]) return chunkCache[key];
-    var p = (async function () {
-      var r = await fetch(url + '/' + ds.path + '/' + key); if (r.status === 404 || r.status === 403) return null; if (!r.ok) throw new Error('HTTP ' + r.status + ' (chunk ' + key + ')');
-      var u = new Uint8Array(await r.arrayBuffer()); if (comp) u = pako.inflate(u); return u;
-    })(); chunkCache[key] = p; return p;
-  };
-  var read = function (dv, off) { return dt.kind === 'f' ? (bytes === 4 ? dv.getFloat32(off, dt.le) : dv.getFloat64(off, dt.le)) : dt.kind === 'i' ? (bytes === 1 ? dv.getInt8(off) : bytes === 2 ? dv.getInt16(off, dt.le) : dv.getInt32(off, dt.le)) : (bytes === 1 ? dv.getUint8(off) : bytes === 2 ? dv.getUint16(off, dt.le) : dv.getUint32(off, dt.le)); };
-  var strides = []; (function () { var s = 1; for (var d = nd - 1; d >= 0; d--) { strides[d] = s; s *= ch[d]; } })();
-  var frames = [], gmin = Infinity, gmax = -Infinity, t, c, z, y, x;
-  for (t = 0; t < nt; t++) for (c = 0; c < nc; c++) for (z = 0; z < nz; z++) {
-    var plane = new Float32Array(W * H), pos = []; for (var d0 = 0; d0 < nd; d0++) pos.push(0);
-    if (ax('t') >= 0) pos[ax('t')] = t; if (ax('c') >= 0) pos[ax('c')] = c; if (ax('z') >= 0) pos[ax('z')] = z;
-    var cy, cx, cyN = Math.ceil(H / ch[yi]), cxN = Math.ceil(W / ch[xi]);
-    for (cy = 0; cy < cyN; cy++) for (cx = 0; cx < cxN; cx++) {
-      var idx = []; for (var d = 0; d < nd; d++) idx.push(d === yi ? cy : d === xi ? cx : Math.floor(pos[d] / ch[d]));
-      var buf = await getChunk(idx), base = 0; for (d = 0; d < nd; d++) if (d !== yi && d !== xi) base += (pos[d] % ch[d]) * strides[d];
-      var dv = buf ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength) : null;
-      for (y = cy * ch[yi]; y < Math.min(H, (cy + 1) * ch[yi]); y++) for (x = cx * ch[xi]; x < Math.min(W, (cx + 1) * ch[xi]); x++) {
-        var o = (base + (y - cy * ch[yi]) * strides[yi] + (x - cx * ch[xi]) * strides[xi]) * bytes;
-        plane[y * W + x] = dv && o + bytes <= buf.length ? read(dv, o) : fill;
-      }
+  var F = opt.fetch || function (u) { return fetch(u); }, J = async function (p) { var r = await F(url + '/' + p); if (!r.ok) throw new Error('HTTP ' + r.status + ' pour ' + p); return r.json(); };
+  var Jt = async function (p) { try { return await J(p); } catch (e) { return null; } };
+  var root3 = await Jt('zarr.json'), v3 = !!root3, attrs, ms;
+  if (v3) { attrs = root3.attributes || {}; ms = (attrs.ome && attrs.ome.multiscales || attrs.multiscales || [])[0]; }
+  else { attrs = await J('.zattrs'); ms = attrs.multiscales && attrs.multiscales[0]; }
+  if (!ms) throw new Error('Pas de multiscales : OME-Zarr 0.4 ou 0.5 attendu');
+  var levels = [];
+  for (var li = 0; li < ms.datasets.length; li++) {
+    var ds = ms.datasets[li], A, m;
+    if (v3) {
+      m = await J(ds.path + '/zarr.json'); var codecs = m.codecs || [], shard = null, cfgs, endian = 'little';
+      if (codecs[0] && codecs[0].name === 'sharding_indexed') { shard = codecs[0].configuration; cfgs = shard.codecs; } else cfgs = codecs;
+      cfgs.forEach(function (c) { if (c.name === 'bytes' && c.configuration && c.configuration.endian) endian = c.configuration.endian; if (c.name === 'transpose') throw new Error('Codec Zarr « transpose » non pris en charge'); });
+      var dts = ZV3T[m.data_type]; if (!dts) throw new Error('Type Zarr non pris en charge : ' + m.data_type);
+      if (endian === 'big') dts = '>' + dts.slice(1);
+      var kenc = m.chunk_key_encoding || { name: 'default' }, ksep = (kenc.configuration && kenc.configuration.separator) || (kenc.name === 'v2' ? '.' : '/');
+      A = { shape: m.shape, chunks: m.chunk_grid.configuration.chunk_shape, dt: zdtype(dts), fill: m.fill_value, path: ds.path,
+        key: function (idx) { return kenc.name === 'v2' ? idx.join(ksep) : 'c' + ksep + idx.join(ksep); },
+        codecs: cfgs.filter(function (c) { return c.name !== 'bytes'; }).map(function (c) { return { id: c.name, conf: c.configuration || {} }; }), shard: shard };
+      if (shard) A.inner = shard.chunk_shape;
+    } else {
+      m = await J(ds.path + '/.zarray'); if (m.filters && m.filters.length) throw new Error('Filtres Zarr non pris en charge');
+      var sep2 = m.dimension_separator || '.';
+      A = { shape: m.shape, chunks: m.chunks, dt: zdtype(m.dtype), fill: m.fill_value, path: ds.path, key: function (idx) { return idx.join(this.sep); }, sep: sep2,
+        codecs: m.compressor ? [{ id: m.compressor.id, conf: m.compressor }] : [] };
     }
-    for (var q = 0; q < plane.length; q++) { var v = plane[q]; if (v > gmax) gmax = v; if (v < gmin) gmin = v; }
-    frames.push({ raw: plane, bits: dt.kind === 'f' ? 32 : bytes * 8 });
+    A.scale = ds.coordinateTransformations && ds.coordinateTransformations.filter(function (q) { return q.type === 'scale'; })[0];
+    levels.push(A);
   }
-  var isF = dt.kind === 'f' || bytes > 2, bits = isF ? 32 : gmax <= 255 ? 8 : gmax <= 4095 ? 12 : 16;
-  var info = { w: W, h: H, frames: frames, bits: bits, dmin: gmin, dmax: gmax > gmin ? gmax : gmin + 1 };
-  if (isF) { info.minv = gmin; info.maxv = info.dmax; } else { info.satv = bits === 8 ? 255 : bits === 12 ? 4095 : 65535; info.minv = gmin; info.maxv = info.dmax; }
-  var meta = { nz: nz, nt: nt, nc: nc, order: 'XYZCT', pixel: null, zstep: null, source: 'zarr' };
-  var sc = ds.coordinateTransformations && ds.coordinateTransformations.filter(function (q) { return q.type === 'scale'; })[0];
+  var nd = levels[0].shape.length, axes = (ms.axes || []).map(function (a) { return (a.name || a).toLowerCase(); }); if (axes.length !== nd) axes = ['t', 'c', 'z', 'y', 'x'].slice(5 - nd);
+  return { url: url, v3: v3, ms: ms, axes: axes, levels: levels, F: F };
+};
+IO.zarrDecode = function (u, codecs) {
+  for (var i = codecs.length - 1; i >= 0; i--) { var c = codecs[i]; if (c.id === 'crc32c') { u = u.subarray(0, u.length - 4); continue; } u = Z.numcodec(u, { id: c.id }); }
+  return u;
+};
+IO.zarrChunkGetter = function (Z0, A) {
+  var cache = {}, base = Z0.url + '/' + A.path + '/';
+  var fetchBytes = async function (key) { var r = await Z0.F(base + key); if (r.status === 404 || r.status === 403) return null; if (!r.ok) throw new Error('HTTP ' + r.status + ' (chunk ' + key + ')'); return new Uint8Array(await r.arrayBuffer()); };
+  if (!A.shard) return function (idx) { var k = A.key(idx); if (!cache[k]) cache[k] = fetchBytes(k).then(function (u) { return u && IO.zarrDecode(u, A.codecs); }); return cache[k]; };
+  var outer = A.chunks, inner = A.inner, per = outer.map(function (o, d) { return Math.round(o / inner[d]); }), nIn = per.reduce(function (a, b) { return a * b; }, 1);
+  var idxC = (A.shard.index_codecs || []), crc = idxC.some(function (c) { return c.name === 'crc32c'; }), atStart = A.shard.index_location === 'start';
+  return function (idx) {
+    var sIdx = idx.map(function (v, d) { return Math.floor(v / per[d]); }), k = A.key(sIdx), ck = idx.join(',');
+    if (cache[ck]) return cache[ck];
+    if (!cache['s' + k]) cache['s' + k] = fetchBytes(k);
+    cache[ck] = cache['s' + k].then(function (u) {
+      if (!u) return null; var ilen = nIn * 16 + (crc ? 4 : 0), io = atStart ? 0 : u.length - ilen, dv = new DataView(u.buffer, u.byteOffset + io, nIn * 16);
+      var lin = 0; for (var d = 0; d < idx.length; d++) lin = lin * per[d] + (idx[d] % per[d]);
+      var lo = dv.getUint32(lin * 16, true), hi = dv.getUint32(lin * 16 + 4, true), nb = dv.getUint32(lin * 16 + 8, true);
+      if (lo === 0xffffffff && hi === 0xffffffff) return null; var off = hi * 4294967296 + lo;
+      return IO.zarrDecode(u.subarray(off, off + nb), A.codecs.map(function (c) { return c; }));
+    });
+    return cache[ck];
+  };
+};
+/* lecture d'une région (niveau, plan t/c/z, rectangle x0,y0,w,h) en Float32 */
+IO.zarrRegion = async function (Z0, li, pos, x0, y0, w, h) {
+  var A = Z0.levels[li], axes = Z0.axes, nd = axes.length, yi = axes.indexOf('y'), xi = axes.indexOf('x');
+  var ch = A.inner || A.chunks, get = A._get || (A._get = IO.zarrChunkGetter(Z0, A)), dt = A.dt, bytes = dt.n;
+  var fill = A.fill == null || typeof A.fill === 'string' ? 0 : A.fill, out = new Float32Array(w * h);
+  var strides = []; (function () { var s = 1; for (var d = nd - 1; d >= 0; d--) { strides[d] = s; s *= ch[d]; } })();
+  var read = function (dv, o) { return dt.kind === 'f' ? (bytes === 4 ? dv.getFloat32(o, dt.le) : dv.getFloat64(o, dt.le)) : dt.kind === 'i' ? (bytes === 1 ? dv.getInt8(o) : bytes === 2 ? dv.getInt16(o, dt.le) : dv.getInt32(o, dt.le)) : (bytes === 1 ? dv.getUint8(o) : bytes === 2 ? dv.getUint16(o, dt.le) : dv.getUint32(o, dt.le)); };
+  var cy0 = Math.floor(y0 / ch[yi]), cy1 = Math.floor((y0 + h - 1) / ch[yi]), cx0 = Math.floor(x0 / ch[xi]), cx1 = Math.floor((x0 + w - 1) / ch[xi]), jobs = [];
+  for (var cy = cy0; cy <= cy1; cy++) for (var cx = cx0; cx <= cx1; cx++) (function (cy, cx) {
+    var idx = []; for (var d = 0; d < nd; d++) idx.push(d === yi ? cy : d === xi ? cx : Math.floor(pos[d] / ch[d]));
+    jobs.push(Promise.resolve(get(idx)).then(function (buf) {
+      var base = 0; for (var d = 0; d < nd; d++) if (d !== yi && d !== xi) base += (pos[d] % ch[d]) * strides[d];
+      var dv = buf ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength) : null;
+      var ya = Math.max(y0, cy * ch[yi]), yb = Math.min(y0 + h, (cy + 1) * ch[yi], A.shape[yi]), xa = Math.max(x0, cx * ch[xi]), xb = Math.min(x0 + w, (cx + 1) * ch[xi], A.shape[xi]);
+      for (var y = ya; y < yb; y++) for (var x = xa; x < xb; x++) { var o = (base + (y - cy * ch[yi]) * strides[yi] + (x - cx * ch[xi]) * strides[xi]) * bytes; out[(y - y0) * w + (x - x0)] = dv && o + bytes <= buf.length ? read(dv, o) : fill; }
+    }));
+  })(cy, cx);
+  await Promise.all(jobs); return out;
+};
+IO.readZarr = async function (url, opt) {
+  opt = opt || {}; var Z0 = await IO.zarrOpen(url, opt), li = Math.min(opt.level || 0, Z0.levels.length - 1), A = Z0.levels[li], axes = Z0.axes, nd = axes.length;
+  var ax = function (n) { return axes.indexOf(n); }, yi = ax('y'), xi = ax('x'); if (yi < 0 || xi < 0) throw new Error('Axes x et y introuvables');
+  var shape = A.shape, W = shape[xi], H = shape[yi], size = function (n) { var i = ax(n); return i < 0 ? 1 : shape[i]; }, nz = size('z'), nt = size('t'), nc = size('c');
+  if (nz * nt * nc * W * H > (opt.maxPixels || 80e6)) throw new Error('Image trop volumineuse (' + nz * nt * nc + ' plans de ' + W + '×' + H + ') : choisissez un niveau de résolution plus bas ou ouvrez-la comme lame entière');
+  var frames = [], gmin = Infinity, gmax = -Infinity, bytes = A.dt.n;
+  for (var t = 0; t < nt; t++) for (var c = 0; c < nc; c++) for (var z = 0; z < nz; z++) {
+    var pos = []; for (var d = 0; d < nd; d++) pos.push(0); if (ax('t') >= 0) pos[ax('t')] = t; if (ax('c') >= 0) pos[ax('c')] = c; if (ax('z') >= 0) pos[ax('z')] = z;
+    var plane = await IO.zarrRegion(Z0, li, pos, 0, 0, W, H);
+    for (var q = 0; q < plane.length; q++) { var v = plane[q]; if (v > gmax) gmax = v; if (v < gmin) gmin = v; }
+    frames.push({ raw: plane, bits: A.dt.kind === 'f' ? 32 : bytes * 8 });
+  }
+  var isF = A.dt.kind === 'f' || bytes > 2, bits = isF ? 32 : gmax <= 255 ? 8 : gmax <= 4095 ? 12 : 16;
+  var info = { w: W, h: H, frames: frames, bits: bits, dmin: gmin, dmax: gmax > gmin ? gmax : gmin + 1, minv: gmin };
+  info.maxv = info.dmax; if (!isF) info.satv = bits === 8 ? 255 : bits === 12 ? 4095 : 65535;
+  var meta = { nz: nz, nt: nt, nc: nc, order: 'XYZCT', pixel: null, zstep: null, source: Z0.v3 ? 'zarr v3' : 'zarr' }, ms = Z0.ms, sc = A.scale;
   if (sc && ms.axes) { var ux = ms.axes[xi] && ms.axes[xi].unit, sx = sc.scale[xi], sz = ax('z') >= 0 ? sc.scale[ax('z')] : 0; if (sx > 0) meta.pixel = { ppu: 1 / sx, unit: unitName(ux || 'µm') || 'µm' }; if (sz > 0) meta.zstep = sz; }
-  info.meta = meta; if (frames.length === 1 && bits === 8) { /* reste en brut : l'affichage s'étire sur dmin..dmax */ }
-  return info;
+  info.meta = meta; return info;
 };
 
 /* image affichable (8 bits) à partir des valeurs brutes, étirée sur la plage dmin..dmax */
@@ -188,13 +238,14 @@ IO.zip = function (files) {
 };
 
 /* ---------------- exports : QuPath, Fiji, CellProfiler, Python ---------------- */
-IO.geojson = function (rings, rows, name, ppu, unit) {
+IO.geojson = function (rings, rows, name, ppu, unit, kint, minv) {
+  kint = kint || 1; minv = minv || 0;
   var feats = [], k = ppu ? 1 / ppu : 1, u = ppu ? unit : 'px';
   rows.forEach(function (r) {
     var polys = rings[r.id]; if (!polys || !polys.length) return;
     var coords = polys.map(function (pl) { var rs = [pl.outer].concat(pl.holes); return rs.map(function (ring) { var c = ring.map(function (p) { return [p[0], p[1]]; }); c.push([ring[0][0], ring[0][1]]); return c; }); });
     var geom = coords.length === 1 ? { type: 'Polygon', coordinates: coords[0] } : { type: 'MultiPolygon', coordinates: coords };
-    var ms = [['Area ' + u + '^2', r.area * k * k], ['Perimeter ' + u, r.perim * k], ['Circularity', r.circ], ['Major axis ' + u, r.major * k], ['Minor axis ' + u, r.minor * k], ['Mean intensity', r.mean]];
+    var ms = [['Area ' + u + '^2', r.area * k * k], ['Perimeter ' + u, r.perim * k], ['Circularity', r.circ], ['Major axis ' + u, r.major * k], ['Minor axis ' + u, r.minor * k], ['Mean intensity', r.mean * kint + minv]];
     feats.push({ type: 'Feature', geometry: geom, properties: { objectType: 'detection', name: 'LUMEN ' + r.id, classification: { name: 'LUMEN', color: [255, 43, 214] }, measurements: ms.map(function (m) { return { name: m[0], value: +m[1].toFixed(6) }; }), isLocked: false } });
   });
   return JSON.stringify({ type: 'FeatureCollection', features: feats });

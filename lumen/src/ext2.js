@@ -6,8 +6,7 @@ var LZ = window.LZString, STANDALONE = !!window.LX_STANDALONE;
 async function openUrl(url) {
   url = String(url).trim(); if (!/^https:\/\//i.test(url) && !/^http:\/\/localhost/i.test(url)) throw new Error('URL https attendue');
   if (/\.zarr(\/|$)/i.test(url)) {
-    var m = /^(.*?\.zarr)(?:\/(\d+))?\/?$/i.exec(url), r = await IO.readZarr(m ? m[1] : url, { level: m && m[2] ? +m[2] : 0 });
-    addFromTiff(url.split('/').filter(Boolean).pop(), r); return;
+    var m = /^(.*?\.zarr)(?:\/(\d+))?\/?$/i.exec(url); await openZarrSmart(m ? m[1] : url, m && m[2] ? +m[2] : 0); return;
   }
   var resp = await fetch(url); if (!resp.ok) throw new Error('HTTP ' + resp.status);
   var name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'image'), blob = await resp.blob();
@@ -76,6 +75,8 @@ var API = window.LumenAPI = {
   async getLabels() { if (!res || !res.particles) throw new Error('Aucune analyse'); var l = res.particles.labels, u = new Uint16Array(l.length); for (var k = 0; k < l.length; k++) u[k] = Math.min(65535, l[k]); return nd(u, [cur().h, cur().w], 'uint16'); },
   async addPlugin(src) { var d = await addPlugin(src, true); return d.id; },
   getMethods(lang) { return methodsText(lang || 'fr'); },
+  async openUrl(url) { await openUrl(url); return cur() ? { name: cur().name, w: cur().w, h: cur().h, bits: cur().bits } : null; },
+  listImages() { return state.images.map(function (i, k) { return { index: k, name: i.name, w: i.w, h: i.h, bits: i.bits, planes: i.stack ? i.stack.frames.length : 1 }; }); },
   ijMacro() { return ijsMacro(); }
 };
 async function setupImJoy() {
