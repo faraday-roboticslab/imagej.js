@@ -443,7 +443,7 @@ window.LX_EN = {
 "LUMEN lit nativement TIFF, OME-TIFF, OME-Zarr, Zeiss CZI (non compressé et zstd), Leica LIF, Nikon ND2 (v3) et les lames SVS / TIFF pyramidal. Pour les autres formats fermés, ou un CZI compressé en JPEG-XR, convertissez d'abord avec Bio-Formats, puis déposez le résultat ici :": "LUMEN natively reads TIFF, OME-TIFF, OME-Zarr, Zeiss CZI (uncompressed and zstd), Leica LIF, Nikon ND2 (v3) and SVS / pyramidal TIFF slides. For other closed formats, or a JPEG-XR compressed CZI, convert first with Bio-Formats, then drop the result here:",
 "LUMEN rédige le paragraphe Méthodes avec tous vos paramètres, en français et en anglais. Plus d'oubli de réglage.": "LUMEN writes the Methods paragraph with all your settings, in French and in English. No more forgotten setting.",
 "LUMEN s'insère dans la chaîne d'outils existante au lieu de la remplacer :": "LUMEN fits into the existing toolchain instead of replacing it:",
-"LUMEN v{} · Faraday Lab. Analyse d'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.": "LUMEN v{} · Faraday Lab. Microscopy image analysis in the browser: counting, measurements, reproducible pipelines.",
+"LUMEN v{} · William Elong, Faraday Lab. Analyse d'images de microscopie dans le navigateur : comptage, mesures, pipelines reproductibles.": "LUMEN v{} · William Elong, Faraday Lab. Microscopy image analysis in the browser: counting, measurements, reproducible pipelines.",
 "LUMEN {}, pipeline n° {}, {}": "LUMEN {}, pipeline no. {}, {}",
 "LUMEN · le labo d'analyse d'images dans votre navigateur": "LUMEN · the image analysis lab in your browser",
 "LUMEN, analyse d'images reproductible dans le navigateur (Faraday Lab)": "LUMEN, reproducible image analysis in the browser (Faraday Lab)",

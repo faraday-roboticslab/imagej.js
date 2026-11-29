@@ -1,5 +1,5 @@
 Ce dépôt est un fork de ImageJ.JS (https://github.com/imjoy-team/imagej.js), copyright ImJoy-Team, licence MIT (voir LICENSE).
-Le répertoire lumen/ est une addition de Faraday Lab, publiée sous la même licence MIT.
+Le répertoire lumen/ (LUMEN) est une création de William Elong, Faraday Lab, publiée sous la même licence MIT.
 
 Composants tiers embarqués dans lumen/ : UTIF.js (MIT, Photopea), pako (MIT et Zlib), lz-string (MIT), fzstd (MIT, Arjun Barrett).
 Image de démonstration intégrée : BitDepth_NucSeg (Mahbod et al., Diagnostics 2021, 11(6):967), licence Apache 2.0.
