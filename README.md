@@ -1,6 +1,27 @@
-> **Fork Faraday Lab.** Ce dépôt est un fork de [imjoy-team/imagej.js](https://github.com/imjoy-team/imagej.js) (MIT). ImageJ.JS reste inchangé ; la branche `lumen` ajoute **[LUMEN](lumen/README.md)**, un outil d'analyse d'images reproductible 100 % navigateur, servi sous `/lumen/`, qui reprend les idées d'ImageJ.JS (liens de partage, API ImJoy, OME-Zarr, installation de macro par URL).
+<p align="center"><img src="lumen/icon.svg" width="72" alt="LUMEN"></p>
 
-# ImageJ.JS: ImageJ running in the browser
+# LUMEN : analyse d'images de microscopie, reproductible, 100 % dans le navigateur
+
+**Créé par William Elong, Faraday Lab.**
+
+**[Ouvrir LUMEN](https://lumen-amber-two.vercel.app)** · [Documentation](lumen/README.md) · [Journal des versions](CHANGELOG.md) · [Licences des briques](NOTICE)
+
+Comptage, mesures, pipelines rejouables, rapport et texte « Méthodes » générés automatiquement. Les images ne quittent jamais votre ordinateur : aucun envoi, aucun compte, aucune installation.
+
+- Formats : TIFF, OME-TIFF, OME-Zarr, CZI, LIF, ND2, DeltaVision, MRC, DICOM, NIfTI, lames entières (SVS, pyramidal), et plus
+- StarDist intégré (noyaux en fluorescence et H&E), moteur JavaScript instantané ou Python (NumPy, SciPy, scikit-image)
+- Régions nommées et classées, export OME-TIFF, GeoJSON (QuPath), CSV, provenance et empreinte SHA-256
+- Interface en français et en anglais, 10 tutoriels, mode TP pour l'enseignement
+- Chaque fonction est validée contre une référence sur images réelles (tifffile, shapely, pydicom, nibabel, QuPath...)
+
+LUMEN est un projet de [Faraday Lab](https://faradaylab.fr), conçu et dirigé par William Elong. Code sous licence MIT. Ce dépôt est un fork de [ImageJ.JS](https://github.com/imjoy-team/imagej.js) (ImJoy-Team, MIT) : l'application d'origine reste intacte, LUMEN vit dans le dossier [`lumen/`](lumen).
+
+Pour citer : voir [CITATION.cff](CITATION.cff).
+
+---
+
+## ImageJ.JS (projet d'origine)
+
 [![launch ImJoy](https://imjoy.io/static/badge/launch-imjoy-badge.svg)](https://imjoy.io/#/app?workspace=imagej&plugin=https://ij.imjoy.io)
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/imjoy-team/imagej-js-notebooks/master?filepath=examples%2Fgetting-started.ipynb)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/imjoy-team/imagej-js-notebooks/blob/master/examples/getting-started.ipynb)

@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "Si vous utilisez LUMEN, merci de le citer ainsi."
+title: "LUMEN : analyse d'images de microscopie reproductible dans le navigateur"
+type: software
+authors:
+  - family-names: Elong
+    given-names: William
+    affiliation: "Faraday Lab"
+repository-code: "https://github.com/faraday-roboticslab/imagej.js/tree/lumen/lumen"
+url: "https://lumen-amber-two.vercel.app"
+license: MIT
+version: "1.2"
+date-released: "2026-11-29"
